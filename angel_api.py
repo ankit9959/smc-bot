@@ -330,10 +330,8 @@ def run_1y_live():
     for name, lot, cost1 in idxs:
         time.sleep(0.6)
         rows = fetch_1y_5m(name)
-        n = len(rows)
-        adx_v, st_dir = [0.0]*n, [1]*n
-        atr = psm = nsm = adx = atr10 = 0.0
-        fu, fl, dir_s = 0.0, 0.0, 1
+        adx_v = [0.0]*len(rows)
+        atr = psm = nsm = adx = 0.0
         for k, (dt, h, l, c, e9, e21, e200) in enumerate(rows):
             if k == 0: continue
             _, ph, pl, pc = rows[k-1][:4]
@@ -349,39 +347,29 @@ def run_1y_live():
             dx = (100 * abs(pdi - ndi) / (pdi + ndi)) if (pdi + ndi) > 0 else 0.0
             adx = adx * (13/14) + dx / 14
             adx_v[k] = adx
-            atr10 = atr10 * 0.9 + tr * 0.1 if k > 10 else (atr10 + tr / 10)
-            hl2 = (h + l) / 2.0
-            bu, bl = hl2 + 3.0 * atr10, hl2 - 3.0 * atr10
-            fu = bu if (k == 1 or bu < fu or pc > fu) else fu
-            fl = bl if (k == 1 or bl > fl or pc < fl) else fl
-            if dir_s == 1 and c < fl: dir_s = -1
-            elif dir_s == -1 and c > fu: dir_s = 1
-            st_dir[k] = dir_s
-        all_d[name] = (lot, cost1, rows, adx_v, st_dir)
+        all_d[name] = (lot, cost1, rows, adx_v)
 
-    def test_m(label, mode):
+    def test_wait(label, wait_bars):
         evs = []
-        for name, (lot, cost1, rows, adx_v, st_dir) in all_d.items():
-            done = set()
+        for name, (lot, cost1, rows, adx_v) in all_d.items():
+            done, pend = set(), None
             for i in range(250, len(rows) - 1):
                 dt, hi, lo, c, e9, e21, e200 = rows[i]
-                if dt.weekday() not in (1, 2, 4): continue
+                if dt.weekday() not in (1, 2, 4): pend = None; continue
                 day = dt.date()
-                if day in done: continue
+                if day in done: pend = None; continue
                 hm = dt.strftime("%H:%M")
-                if not (("09:20" <= hm <= "10:30") or ("13:30" <= hm <= "14:30")): continue
-                if adx_v[i] < 22.0: continue
+                if not (("09:20" <= hm <= "10:30") or ("13:30" <= hm <= "14:30")): pend = None; continue
                 p9, p21 = rows[i-1][4], rows[i-1][5]
+                if p9 <= p21 and e9 > e21 and c > e200: pend = ("CE", i)
+                elif p9 >= p21 and e9 < e21 and c < e200: pend = ("PE", i)
                 sig = None
-                if mode in ("combo", "pull"):
-                    if p9 <= p21 and e9 > e21 and c > e200: sig = "CE"
-                    elif p9 >= p21 and e9 < e21 and c < e200: sig = "PE"
-                    elif mode == "pull":
-                        if e9 > e21 > e200 and rows[i-1][2] <= p21 and c > e9: sig = "CE"
-                        elif e9 < e21 < e200 and rows[i-1][1] >= p21 and c < e9: sig = "PE"
-                elif mode == "st":
-                    if st_dir[i] == 1 and st_dir[i-1] == -1 and c > e200: sig = "CE"
-                    elif st_dir[i] == -1 and st_dir[i-1] == 1 and c < e200: sig = "PE"
+                if pend:
+                    psig, pi = pend
+                    if i - pi > wait_bars or (psig == "CE" and (e9 <= e21 or c <= e200)) or (psig == "PE" and (e9 >= e21 or c >= e200)):
+                        pend = None
+                    elif adx_v[i] >= 22.0:
+                        sig = psig; pend = None
                 if not sig: continue
                 sl = min(rows[j][2] for j in range(i-5, i+1)) if sig == "CE" else max(rows[j][1] for j in range(i-5, i+1))
                 risk = abs(c - sl)
@@ -401,37 +389,34 @@ def run_1y_live():
                 pnl1 = (res_r * risk * 0.35 * lot) - ((end_j - i) * 0.15 * lot)
                 done.add(day); evs.append((dt, ex_dt, name, cost1, pnl1))
         evs.sort(key=lambda x: (x[0], x[2]))
-        def sim(comp):
-            bal, added, low, tk, sk, wins, act, by_m = 15000.0, 0.0, 15000.0, 0, 0, 0, [], {}
-            for ed, xd, nm, cost1, pnl1 in evs:
-                act_n = []
-                for a_xd, a_m, a_p, a_ym in act:
-                    if a_xd <= ed:
-                        bal += a_p; low = min(low, bal); by_m[a_ym] += a_p
-                        if bal < 15000.0: top = 15000.0 - bal; bal += top; added += top
-                    else: act_n.append((a_xd, a_m, a_p, a_ym))
-                act = act_n
-                ym = ed.strftime("%Y-%m"); by_m.setdefault(ym, 0.0)
-                free = bal - sum(x[1] for x in act)
-                if free < cost1: sk += 1; continue
-                lots = min(max(1, int(bal // 25000)), int(free // cost1)) if comp else 1
-                net = (pnl1 * lots) - (55.0 + 10.0 * (lots - 1))
-                tk += 1
-                if net > 0: wins += 1
-                act.append((xd, lots * cost1, net, ym))
-            for _, _, a_p, a_ym in act:
-                bal += a_p; low = min(low, bal); by_m[a_ym] += a_p
-                if bal < 15000.0: top = 15000.0 - bal; bal += top; added += top
-            pm = sum(1 for v in by_m.values() if v > 0)
-            nm_c = sum(1 for v in by_m.values() if v <= 0)
-            wr = (wins * 100 / tk) if tk else 0
-            return tk, sk, wr, pm, nm_c, added, bal - (15000 + added)
-        t1, s1, w1, p1, n1, a1, net1 = sim(False)
-        tc, sc, wc, pc, nc, ac, netc = sim(True)
-        return f"<b>{label}</b>\n1L: T:{t1} S:{s1} | Win:{w1:.0f}% | {p1}W/{n1}L | Add:₹{a1:,.0f} | <b>₹{net1:+,.0f}</b>\nComp: <b>₹{netc:+,.0f}</b>"
+        bal, added, low, tk, sk, wins, act, by_m = 15000.0, 0.0, 15000.0, 0, 0, 0, [], {}
+        tot1 = 0.0
+        for ed, xd, nm, cost1, pnl1 in evs:
+            act_n = []
+            for a_xd, a_m, a_p, a_ym in act:
+                if a_xd <= ed:
+                    bal += a_p; low = min(low, bal); by_m[a_ym] += a_p
+                    if bal < 15000.0: top = 15000.0 - bal; bal += top; added += top
+                else: act_n.append((a_xd, a_m, a_p, a_ym))
+            act = act_n
+            ym = ed.strftime("%Y-%m"); by_m.setdefault(ym, 0.0)
+            free = bal - sum(x[1] for x in act)
+            if free < cost1: sk += 1; continue
+            lots = min(max(1, int(bal // 25000)), int(free // cost1))
+            net = (pnl1 * lots) - (55.0 + 10.0 * (lots - 1))
+            tot1 += (pnl1 - 55.0); tk += 1
+            if net > 0: wins += 1
+            act.append((xd, lots * cost1, net, ym))
+        for _, _, a_p, a_ym in act:
+            bal += a_p; low = min(low, bal); by_m[a_ym] += a_p
+            if bal < 15000.0: top = 15000.0 - bal; bal += top; added += top
+        pm = sum(1 for v in by_m.values() if v > 0)
+        nm_c = sum(1 for v in by_m.values() if v <= 0)
+        wr = (wins * 100 / tk) if tk else 0
+        return f"<b>{label}</b>\nT:{tk} S:{sk} | Win:{wr:.0f}% | {pm}W/{nm_c}L | Add:₹{added:,.0f}\n1L: ₹{tot1:+,.0f} | <b>Comp: ₹{bal-(15000+added):+,.0f}</b>"
 
-    return "<b>1Y TEST: MORE GOOD TRADES?</b>\n\n" + "\n\n".join([
-        test_m("0) Current COMBO (9/21 Cross)", "combo"),
-        test_m("1) COMBO + EMA21 Pullback", "pull"),
-        test_m("2) Supertrend(10,3) + ADX>=22", "st"),
+    return "<b>1Y TEST: WAIT FOR ADX >= 22 AFTER CROSS</b>\n\n" + "\n\n".join([
+        test_wait("0) Exact Cross Candle Only (0 wait)", 0),
+        test_wait("1) Wait up to 3 Candles (15 min)", 3),
+        test_wait("2) Wait up to 6 Candles (30 min)", 6),
     ])
