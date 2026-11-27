@@ -380,6 +380,7 @@ def run_1y_live():
                     ent = c
                     sl = min(rows[j][2] for j in range(i-5, i+1)) if sig == "CE" else max(rows[j][1] for j in range(i-5, i+1))
                 elif mode in ("5ema", "5ema_3d"):
+                    if dt.weekday() not in (1, 2, 4) or not (("09:20" <= hm <= "10:30") or ("13:30" <= hm <= "14:30")) or adx_v[i] < 22.0: alert = None; continue
                     if mode == "5ema_3d" and dt.weekday() not in (1, 2, 4): alert = None; continue
                     if not ("09:20" <= hm <= "14:30"): alert = None; continue
                     sig = None
@@ -391,6 +392,7 @@ def run_1y_live():
                     elif hi < e5_v[i]: alert = ("CE", hi, lo)
                     if not sig: continue
                 elif mode == "pivot":
+                    if dt.weekday() not in (1, 2, 4) or not (("09:20" <= hm <= "10:30") or ("13:30" <= hm <= "14:30")) or adx_v[i] < 22.0: continue
                     if not ("09:20" <= hm <= "14:30"): continue
                     pv, pc = piv_v[i], rows[i-1][3]
                     if c > pv and c > e20_v[i] and not (pc > pv and pc > e20_v[i-1]): sig = "CE"
@@ -447,7 +449,6 @@ def run_1y_live():
 
     return "<b>1Y TEST: YOUTUBE SETUPS vs COMBO</b>\n\n" + "\n\n".join([
         test_yt("0) Your COMBO (Live)", "combo"),
-        test_yt("1) YT 5 EMA (All Days)", "5ema"),
-        test_yt("2) YT 5 EMA (Tue/Wed/Fri)", "5ema_3d"),
-        test_yt("3) YT Pivot + 20 EMA", "pivot"),
+        test_yt("1) YT 5 EMA (COMBO Time+ADX)", "5ema"),
+        test_yt("2) YT Pivot+20EMA (COMBO Time+ADX)", "pivot"),
     ])
