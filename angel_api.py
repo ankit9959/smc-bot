@@ -127,7 +127,19 @@ def place_order(sym, tok, qty, side):
     }
     try:
         r = requests.post(ORD_URL, headers=_hdr(ak, jwt), json=payload, proxies=px, timeout=15).json()
-        if r.get("status"): return True, r["data"]["orderid"]
+        if r.get("status"):
+                oid = r["data"]["orderid"]
+                import time as _t; _t.sleep(1.5)
+                try:
+                    ob = requests.get(f"{BASE}/rest/secure/angelbroking/order/v1/getOrderBook", headers=_hdr(ak, jwt), proxies=px, timeout=10).json()
+                    for o in (ob.get("data") or []):
+                        if str(o.get("orderid")) == str(oid):
+                            st = (o.get("status") or "").lower()
+                            if st in ("rejected", "cancelled"):
+                                return False, f"Rejected: {o.get('text', st)}"
+                            break
+                except Exception: pass
+                return True, oid
         return False, r.get("message", str(r))
     except Exception as e:
         return False, str(e)
@@ -146,7 +158,7 @@ def find_option_by_price(idx_name, atm, step, opt_type, min_p, max_p):
             try: by_str[round(float(x["strike"]) / 100)] = (x["symbol"], x["token"], int(x["lotsize"]))
             except Exception: pass
     mid, best = (min_p + max_p) / 2.0, None
-    for rng in (range(0, 45), range(-1, -11, -1)):
+    for rng in (range(0, 11), range(-1, -11, -1)):
         for k in rng:
             st = atm + k * step if opt_type == "CE" else atm - k * step
             if st not in by_str: continue
