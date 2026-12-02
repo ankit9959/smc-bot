@@ -338,9 +338,9 @@ def run_1y_monday():
 def run_1y_live():
     import time
     idxs = [("BANKNIFTY", 30, 8250.0), ("FINNIFTY", 60, 8250.0), ("NIFTY 50", 65, 8125.0)]
-    evs = []
+    evs, dbg = [], []
     for name, lot, cost1 in idxs:
-        time.sleep(0.6)
+        time.sleep(1.5)
         rows = fetch_1y_5m(name)
         n = len(rows)
         adx_v = [0.0] * n
@@ -391,6 +391,7 @@ def run_1y_live():
             pnl1 = (res_r * risk * 0.35 * lot) - ((end_j - i) * 0.15 * lot)
             done.add(day)
             evs.append((dt, ex_dt, name, cost1, pnl1))
+        dbg.append(f"{name[:2]}:{n}c/{sum(1 for x in evs if x[2]==name)}T")
     evs.sort(key=lambda x: (x[0], x[2]))
 
     def sim(start_cap, step_cap, comp):
@@ -419,7 +420,7 @@ def run_1y_live():
         wr = (wins * 100 / tk) if tk else 0
         return tk, sk, wr, pm, nm_c, added, low, bal, bal - (start_cap + added)
 
-    out = ["<b>1Y COMBO: ₹15K vs ₹20K vs ₹25K</b>"]
+    out = ["<b>1Y COMBO: ₹15K vs ₹20K vs ₹25K</b>", "Data: " + " | ".join(dbg)]
     for lbl, sc, st in [("1) ₹15,000 (1L/25k)", 15000.0, 25000.0), ("2) ₹20,000 (1L/25k)", 20000.0, 25000.0), ("3) ₹20,000 (1L/20k)", 20000.0, 20000.0), ("4) ₹25,000 (1L/25k)", 25000.0, 25000.0)]:
         t1, s1, w1, p1, n1, a1, l1, f1, net1 = sim(sc, st, False)
         tc, sck, wc, pc, nc, ac, lc, fc, netc = sim(sc, st, True)
