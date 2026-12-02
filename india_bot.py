@@ -244,7 +244,7 @@ def scan_india_5m_ema():
                 opt_sym, opt_tok, real_lot, opt_ltp = angel_api.find_option_by_price(name, atm, step, opt_type, pr[0], pr[1])
                 lot_use = real_lot or lot
                 cost1 = (opt_ltp * lot_use) if opt_ltp else (pr[1] * lot_use)
-                lots = min(max(1, int(bal // 25000)), int(bal // cost1)) if bal >= cost1 else 0
+                lots = min(max(1, int(bal // 20000)), int(bal // cost1)) if bal >= cost1 else 0
                 if lots <= 0:
                     _done_today.add(name)
                     send_india_telegram(f"<b>SKIPPED {name}:</b> Bal ₹{bal:,.0f} < 1 Lot ₹{cost1:,.0f}")
