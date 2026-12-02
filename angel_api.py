@@ -146,7 +146,7 @@ def find_option_by_price(idx_name, atm, step, opt_type, min_p, max_p):
             try: by_str[round(float(x["strike"]) / 100)] = (x["symbol"], x["token"], int(x["lotsize"]))
             except Exception: pass
     mid, best = (min_p + max_p) / 2.0, None
-    for rng in (range(0, 15), range(-1, -11, -1)):
+    for rng in (range(0, 45), range(-1, -11, -1)):
         for k in rng:
             st = atm + k * step if opt_type == "CE" else atm - k * step
             if st not in by_str: continue
