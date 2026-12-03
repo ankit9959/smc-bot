@@ -337,11 +337,43 @@ def run_1y_monday():
 
 def run_1y_live():
     import time
-    idxs = [("BANKNIFTY", 30, 8250.0), ("FINNIFTY", 60, 8250.0), ("NIFTY 50", 65, 8125.0)]
+    def fetch_bse_sx():
+        ak, _, _, _, px = _cfg()
+        jwt, _ = ensure_login()
+        if not jwt: return []
+        end = datetime.now(IST)
+        all_r, seen = [], set()
+        for k in range(12, 0, -1):
+            f_dt, t_dt = end - timedelta(days=k * 30), end - timedelta(days=(k - 1) * 30)
+            p = {"exchange": "BSE", "symboltoken": "99919000", "interval": "FIVE_MINUTE", "fromdate": f_dt.strftime("%Y-%m-%d 09:15"), "todate": t_dt.strftime("%Y-%m-%d 15:30")}
+            for _ in range(3):
+                try:
+                    r = requests.post(CANDLE_URL, headers=_hdr(ak, jwt), json=p, proxies=px, timeout=15).json()
+                    data = r.get("data") or []
+                    if data:
+                        for x in data:
+                            ts = int(datetime.fromisoformat(x[0]).timestamp())
+                            if ts not in seen:
+                                seen.add(ts)
+                                all_r.append((datetime.fromtimestamp(ts, IST), float(x[2]), float(x[3]), float(x[4])))
+                        break
+                except Exception: pass
+                time.sleep(1.0)
+            time.sleep(0.5)
+        all_r.sort(key=lambda z: z[0])
+        out, e9, e21, e200 = [], None, None, None
+        for dt, h, l, c in all_r:
+            e9 = c if e9 is None else c * 0.2 + e9 * 0.8
+            e21 = c if e21 is None else c * (2/22) + e21 * (20/22)
+            e200 = c if e200 is None else c * (2/201) + e200 * (199/201)
+            out.append((dt, h, l, c, e9, e21, e200))
+        return out
+
+    idxs = [("BANKNIFTY", 30, 8250.0), ("FINNIFTY", 60, 8250.0), ("NIFTY 50", 65, 8125.0), ("SENSEX", 20, 8000.0)]
     evs, dbg = [], []
     for name, lot, cost1 in idxs:
         time.sleep(1.5)
-        rows = fetch_1y_5m(name)
+        rows = fetch_bse_sx() if name == "SENSEX" else fetch_1y_5m(name)
         n = len(rows)
         adx_v = [0.0] * n
         atr = psm = nsm = adx = 0.0
@@ -394,35 +426,43 @@ def run_1y_live():
         dbg.append(f"{name[:2]}:{n}c/{sum(1 for x in evs if x[2]==name)}T")
     evs.sort(key=lambda x: (x[0], x[2]))
 
-    def sim(start_cap, step_cap, comp):
-        bal, added, low, tk, sk, wins, act, by_m = float(start_cap), 0.0, float(start_cap), 0, 0, 0, [], {}
+    def sim(allowed, comp):
+        bal, added, low, tk, sk, wins, act, by_m = 20000.0, 0.0, 20000.0, 0, 0, 0, [], {}
         for ed, xd, nm, cost1, pnl1 in evs:
+            if nm not in allowed: continue
             act_n = []
             for a_xd, a_m, a_p, a_ym in act:
                 if a_xd <= ed:
                     bal += a_p; low = min(low, bal); by_m[a_ym] += a_p
-                    if bal < start_cap: top = start_cap - bal; bal += top; added += top
+                    if bal < 20000.0: top = 20000.0 - bal; bal += top; added += top
                 else: act_n.append((a_xd, a_m, a_p, a_ym))
             act = act_n
             ym = ed.strftime("%Y-%m"); by_m.setdefault(ym, 0.0)
             free = bal - sum(x[1] for x in act)
             if free < cost1: sk += 1; continue
-            lots = min(max(1, int(bal // step_cap)), int(free // cost1)) if comp else 1
+            lots = min(max(1, int(bal // 20000.0)), int(free // cost1)) if comp else 1
             net = (pnl1 * lots) - (55.0 + 10.0 * (lots - 1))
             tk += 1
             if net > 0: wins += 1
             act.append((xd, lots * cost1, net, ym))
         for _, _, a_p, a_ym in act:
             bal += a_p; low = min(low, bal); by_m[a_ym] += a_p
-            if bal < start_cap: top = start_cap - bal; bal += top; added += top
+            if bal < 20000.0: top = 20000.0 - bal; bal += top; added += top
         pm = sum(1 for v in by_m.values() if v > 0)
         nm_c = sum(1 for v in by_m.values() if v <= 0)
         wr = (wins * 100 / tk) if tk else 0
-        return tk, sk, wr, pm, nm_c, added, low, bal, bal - (start_cap + added)
+        return tk, sk, wr, pm, nm_c, added, low, bal, bal - (20000.0 + added)
 
-    out = ["<b>1Y COMBO: ₹15K vs ₹20K vs ₹25K</b>", "Data: " + " | ".join(dbg)]
-    for lbl, sc, st in [("1) ₹15,000 (1L/25k)", 15000.0, 25000.0), ("2) ₹20,000 (1L/25k)", 20000.0, 25000.0), ("3) ₹20,000 (1L/20k)", 20000.0, 20000.0), ("4) ₹25,000 (1L/25k)", 25000.0, 25000.0)]:
-        t1, s1, w1, p1, n1, a1, l1, f1, net1 = sim(sc, st, False)
-        tc, sck, wc, pc, nc, ac, lc, fc, netc = sim(sc, st, True)
-        out.append(f"\n<b>{lbl}</b>\n1L: T:{t1} S:{s1} | Win:{w1:.0f}% | Low:₹{l1:,.0f} | <b>₹{net1:+,.0f}</b>\nComp: T:{tc} S:{sck} | {pc}W/{nc}L | Low:₹{lc:,.0f} | Final:₹{fc:,.0f} | <b>Net:₹{netc:+,.0f}</b>")
+    out = ["<b>1Y TEST: BA / NI / FI / SENSEX (₹20K)</b>", "Data: " + " | ".join(dbg)]
+    tests = [
+        ("1) BA + FI + NI", {"BANKNIFTY", "FINNIFTY", "NIFTY 50"}),
+        ("2) BA + NI (No FI)", {"BANKNIFTY", "NIFTY 50"}),
+        ("3) BA + NI + SENSEX", {"BANKNIFTY", "NIFTY 50", "SENSEX"}),
+        ("4) NI + SENSEX (Weekly)", {"NIFTY 50", "SENSEX"}),
+        ("5) Only NIFTY 50", {"NIFTY 50"}),
+    ]
+    for lbl, alw in tests:
+        t1, s1, w1, p1, n1, a1, l1, f1, net1 = sim(alw, False)
+        tc, sck, wc, pc, nc, ac, lc, fc, netc = sim(alw, True)
+        out.append(f"\n<b>{lbl}</b>\n1L: T:{t1} S:{s1} | Win:{w1:.0f}% | Low:₹{l1:,.0f} | <b>₹{net1:+,.0f}</b>\nComp: {pc}W/{nc}L | Add:₹{ac:,.0f} | Final:₹{fc:,.0f} | <b>Net:₹{netc:+,.0f}</b>")
     return "\n".join(out)
