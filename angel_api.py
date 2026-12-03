@@ -157,8 +157,44 @@ def find_option_by_price(idx_name, atm, step, opt_type, min_p, max_p):
         if x.get("name") == nm and x.get("expiry", "").upper() == exp_str and x.get("symbol", "").endswith(opt_type):
             try: by_str[round(float(x["strike"]) / 100)] = (x["symbol"], x["token"], int(x["lotsize"]))
             except Exception: pass
-    mid, best = (min_p + max_p) / 2.0, None
-    for rng in (range(0, 11), range(-1, -11, -1)):
+
+    mid = (min_p + max_p) / 2.0
+    cands = []
+    for k in range(-5, 45):
+        st = atm + k * step if opt_type == "CE" else atm - k * step
+        if st in by_str and atm > 0 and abs(st - atm) / atm <= 0.0399:
+            sym, tok, lot = by_str[st]
+            cands.append((st, sym, str(tok), lot))
+        if len(cands) >= 50: break
+
+    # Bulk Quote (FULL) for Live Volume + LTP in 1 fast call
+    ak, _, _, _, px = _cfg()
+    jwt, _ = ensure_login()
+    if jwt and cands:
+        try:
+            q = requests.post(f"{BASE}/rest/secure/angelbroking/market/v1/quote/", headers=_hdr(ak, jwt), json={"mode": "FULL", "exchangeTokens": {"NFO": [c[2] for c in cands]}}, proxies=px, timeout=12).json()
+            qmap = {str(d.get("symbolToken")): (float(d.get("ltp") or 0), float(d.get("tradeVolume") or 0)) for d in ((q.get("data") or {}).get("fetched") or [])}
+            in_rng, best_fb = [], None
+            for st, sym, tok, lot in cands:
+                ltp, vol = qmap.get(tok, (0.0, 0.0))
+                if ltp <= 0: continue
+                dist = abs(st - atm) / atm
+                if min_p <= ltp <= max_p:
+                    in_rng.append((1 if dist <= 0.03 else 0, vol, -abs(ltp - mid), sym, tok, lot, ltp))
+                else:
+                    fb = (1 if dist <= 0.03 else 0, -abs(ltp - mid), vol, sym, tok, lot, ltp)
+                    if best_fb is None or fb > best_fb: best_fb = fb
+            if in_rng:
+                in_rng.sort(reverse=True)
+                _, _, _, sym, tok, lot, ltp = in_rng[0]
+                return sym, tok, lot, ltp
+            if best_fb:
+                return best_fb[3], best_fb[4], best_fb[5], best_fb[6]
+        except Exception: pass
+
+    # Fallback to individual LTP if Quote API fails
+    best = None
+    for rng in (range(0, 15), range(-1, -11, -1)):
         for k in rng:
             st = atm + k * step if opt_type == "CE" else atm - k * step
             if st not in by_str: continue
