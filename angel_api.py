@@ -162,7 +162,7 @@ def find_option_by_price(idx_name, atm, step, opt_type, min_p, max_p):
     cands = []
     for k in range(-5, 45):
         st = atm + k * step if opt_type == "CE" else atm - k * step
-        if st in by_str and atm > 0 and abs(st - atm) / atm <= 0.0399:
+        if st in by_str:
             sym, tok, lot = by_str[st]
             cands.append((st, sym, str(tok), lot))
         if len(cands) >= 50: break
@@ -180,7 +180,7 @@ def find_option_by_price(idx_name, atm, step, opt_type, min_p, max_p):
                 if ltp <= 0: continue
                 dist = abs(st - atm) / atm
                 if min_p <= ltp <= max_p:
-                    in_rng.append((1 if dist <= 0.03 else 0, vol, -abs(ltp - mid), sym, tok, lot, ltp))
+                    in_rng.append((vol, -abs(ltp - mid), 0, sym, tok, lot, ltp))
                 else:
                     fb = (1 if dist <= 0.03 else 0, -abs(ltp - mid), vol, sym, tok, lot, ltp)
                     if best_fb is None or fb > best_fb: best_fb = fb
