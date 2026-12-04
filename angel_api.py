@@ -165,48 +165,33 @@ def find_option_by_price(idx_name, atm, step, opt_type, min_p, max_p):
         if st in by_str:
             sym, tok, lot = by_str[st]
             cands.append((st, sym, str(tok), lot))
-        if len(cands) >= 50: break
 
-    # Bulk Quote (FULL) for Live Volume + LTP in 1 fast call
     ak, _, _, _, px = _cfg()
     jwt, _ = ensure_login()
     if jwt and cands:
         try:
             q = requests.post(f"{BASE}/rest/secure/angelbroking/market/v1/quote/", headers=_hdr(ak, jwt), json={"mode": "FULL", "exchangeTokens": {"NFO": [c[2] for c in cands]}}, proxies=px, timeout=12).json()
             qmap = {str(d.get("symbolToken")): (float(d.get("ltp") or 0), float(d.get("tradeVolume") or 0)) for d in ((q.get("data") or {}).get("fetched") or [])}
-            in_rng, best_fb = [], None
-            for st, sym, tok, lot in cands:
-                ltp, vol = qmap.get(tok, (0.0, 0.0))
-                if ltp <= 0: continue
-                dist = abs(st - atm) / atm
-                if min_p <= ltp <= max_p:
-                    in_rng.append((vol, -abs(ltp - mid), 0, sym, tok, lot, ltp))
-                else:
-                    fb = (1 if dist <= 0.03 else 0, -abs(ltp - mid), vol, sym, tok, lot, ltp)
-                    if best_fb is None or fb > best_fb: best_fb = fb
-            if in_rng:
-                in_rng.sort(reverse=True)
-                _, _, _, sym, tok, lot, ltp = in_rng[0]
-                return sym, tok, lot, ltp
-            if best_fb:
-                return best_fb[3], best_fb[4], best_fb[5], best_fb[6]
+            if qmap:
+                in_rng = []
+                for st, sym, tok, lot in cands:
+                    ltp, vol = qmap.get(tok, (0.0, 0.0))
+                    if min_p <= ltp <= max_p and vol >= 50000:
+                        in_rng.append((vol, -abs(ltp - mid), sym, tok, lot, ltp))
+                if in_rng:
+                    in_rng.sort(reverse=True)
+                    _, _, sym, tok, lot, ltp = in_rng[0]
+                    return sym, tok, lot, ltp
+                return None, None, None, None
         except Exception: pass
 
-    # Fallback to individual LTP if Quote API fails
-    best = None
-    for rng in (range(0, 15), range(-1, -11, -1)):
-        for k in rng:
-            st = atm + k * step if opt_type == "CE" else atm - k * step
-            if st not in by_str: continue
-            sym, tok, lot = by_str[st]
-            ltp = get_ltp(sym, tok)
-            if not ltp: continue
-            if min_p <= ltp <= max_p: return sym, tok, lot, ltp
-            diff = abs(ltp - mid)
-            if best is None or diff < best[0]: best = (diff, sym, tok, lot, ltp)
-            if k >= 0 and ltp < min_p * 0.7: break
-            if k < 0 and ltp > max_p * 1.3: break
-    return (best[1], best[2], best[3], best[4]) if best else (None, None, None, None)
+    for k in range(0, 11):
+        st = atm + k * step if opt_type == "CE" else atm - k * step
+        if st not in by_str: continue
+        sym, tok, lot = by_str[st]
+        ltp = get_ltp(sym, tok)
+        if ltp and min_p <= ltp <= max_p: return sym, tok, lot, ltp
+    return None, None, None, None
 
 CANDLE_URL = f"{BASE}/rest/secure/angelbroking/historical/v1/getCandleData"
 IDX_TOKS = {"BANKNIFTY": "99926009", "FINNIFTY": "99926037", "NIFTY 50": "99926000"}

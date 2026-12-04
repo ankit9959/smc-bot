@@ -6,9 +6,9 @@ IST = timezone(timedelta(hours=5, minutes=30))
 HDR = {"User-Agent": "Mozilla/5.0"}
 
 INDICES = [
-    ("BANKNIFTY", "%5ENSEBANK", 30, 100, (250, 300)),
-    ("FINNIFTY", "NIFTY_FIN_SERVICE.NS", 60, 50, (125, 150)),
-    ("NIFTY 50", "%5ENSEI", 65, 50, (100, 150)),
+    ("BANKNIFTY", "%5ENSEBANK", 30, 100, (200, 333)),
+    ("FINNIFTY", "NIFTY_FIN_SERVICE.NS", 60, 50, (100, 166)),
+    ("NIFTY 50", "%5ENSEI", 65, 50, (90, 153)),
 ]
 
 _last_candle_ts = {}
@@ -240,6 +240,9 @@ def scan_india_5m_ema():
                 bal = min(real_b, _cap) if real_b is not None else _cap
                 atm = round(entry / step) * step
                 opt_sym, opt_tok, real_lot, opt_ltp = angel_api.find_option_by_price(name, atm, step, opt_type, pr[0], pr[1])
+                if not opt_sym:
+                    send_india_telegram(f"⏭️ <b>SKIPPED {name}:</b> No strike in ₹{pr[0]}-{pr[1]} with 50k+ Vol")
+                    continue
                 lot_use = real_lot or lot
                 cost1 = (opt_ltp * lot_use) if opt_ltp else (pr[1] * lot_use)
                 lots = min(max(1, int(bal // 20000)), int(bal // cost1)) if bal >= cost1 else 0
