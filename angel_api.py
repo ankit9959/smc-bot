@@ -405,7 +405,7 @@ def _run_1y_live_inner():
             adx_v[k] = adx
         data_all[name] = (lot, rows, adx_v)
 
-    def test_sl(lbl, back_c, max_r_pct):
+    def test_pb(lbl, pb_pct, max_wait):
         evs = []
         for name, (lot, rows, adx_v) in data_all.items():
             n, done = len(rows), set()
@@ -419,12 +419,25 @@ def _run_1y_live_inner():
                 p9, p21 = rows[i-1][4], rows[i-1][5]
                 sig = "CE" if (p9 <= p21 and e9 > e21 and c > e200) else ("PE" if (p9 >= p21 and e9 < e21 and c < e200) else None)
                 if not sig: continue
-                ent = c
-                sl = min(rows[j][2] for j in range(i-back_c, i+1)) if sig == "CE" else max(rows[j][1] for j in range(i-back_c, i+1))
+                sl = min(rows[j][2] for j in range(i-5, i+1)) if sig == "CE" else max(rows[j][1] for j in range(i-5, i+1))
+                raw_r = abs(c - sl)
+                if raw_r <= 0 or raw_r / c < 0.0005 or raw_r / c > 0.01: continue
+                if pb_pct == 0.0:
+                    ent, ent_idx, ent_dt = c, i, dt
+                else:
+                    lim = (c - pb_pct * raw_r) if sig == "CE" else (c + pb_pct * raw_r)
+                    ent_idx = None
+                    for w in range(i+1, min(n, i + 1 + max_wait)):
+                        dt_w, hw, lw, cw = rows[w][:4]
+                        if dt_w.date() != day: break
+                        if (sig == "CE" and lw <= lim) or (sig == "PE" and hw >= lim):
+                            ent_idx, ent_dt = w, dt_w; break
+                    if ent_idx is None: continue
+                    ent = lim
                 risk = abs(ent - sl)
-                if risk <= 0 or risk / ent < 0.0005 or risk / ent > max_r_pct: continue
-                sl_r, res_r, ex_dt, end_j = -1.0, 0.0, dt, i
-                for j in range(i+1, n):
+                if risk <= 0: continue
+                sl_r, res_r, ex_dt, end_j = -1.0, 0.0, ent_dt, ent_idx
+                for j in range(ent_idx+1, n):
                     dtj, hj, lj, cj = rows[j][:4]
                     if dtj.date() != day: break
                     end_j, ex_dt = j, dtj
@@ -435,11 +448,11 @@ def _run_1y_live_inner():
                     if hi_r >= 1.0: sl_r = max(sl_r, float(int(hi_r) - 1))
                     if hi_r >= 1.5: sl_r = max(sl_r, 0.5)
                     if dtj.strftime("%H:%M") >= "15:15": res_r = cl_r; break
-                d = dt.day
+                d = ent_dt.day
                 cost1 = 9500.0 if name == "NIFTY 50" else (35000.0 if d <= 8 else (25000.0 if d <= 16 else (15000.0 if d <= 23 else 10500.0)))
-                pnl1 = (res_r * risk * 0.50 * lot) - ((end_j - i) * 0.15 * lot)
+                pnl1 = (res_r * risk * 0.50 * lot) - ((end_j - ent_idx) * 0.15 * lot)
                 done.add(day)
-                evs.append((dt, ex_dt, name, cost1, pnl1))
+                evs.append((ent_dt, ex_dt, name, cost1, pnl1))
         evs.sort(key=lambda x: (x[0], x[2]))
         bal, added, low, tk, sk, wins, act, by_m = 15000.0, 0.0, 15000.0, 0, 0, 0, [], {}
         for ed, xd, nm, cost1, pnl1 in evs:
@@ -467,11 +480,9 @@ def _run_1y_live_inner():
         wr = (wins * 100 / tk) if tk else 0
         return f"<b>{lbl}</b>\nT:{tk} S:{sk} | Win:{wr:.0f}% | {pm}W/{nm_c}L\nAdd:₹{added:,.0f} | Low:₹{low:,.0f} | Final:₹{bal:,.0f} | <b>Net:₹{bal-(15000+added):+,.0f}</b>"
 
-    return "<b>1Y ATM SL: 5 TO 10 CANDLES (₹15K)</b>\n\n" + "\n\n".join([
-        test_sl("5) 5-Candle SL (Live)", 5, 0.01),
-        test_sl("6) 6-Candle SL", 6, 0.01),
-        test_sl("7) 7-Candle SL", 7, 0.01),
-        test_sl("8) 8-Candle SL", 8, 0.01),
-        test_sl("9) 9-Candle SL", 9, 0.01),
-        test_sl("10) 10-Candle SL", 10, 0.01),
+    return "<b>1Y PULLBACK ENTRY TEST (₹15K ATM)</b>\n\n" + "\n\n".join([
+        test_pb("0) Direct Entry (Live)", 0.0, 0),
+        test_pb("1) 25% Pullback (Wait 2c)", 0.25, 2),
+        test_pb("2) 40% Pullback (Wait 3c)", 0.40, 3),
+        test_pb("3) 50% Pullback (Wait 3c)", 0.50, 3),
     ])
