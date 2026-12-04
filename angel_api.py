@@ -372,6 +372,13 @@ def run_1y_monday():
     return "\n".join(lines)
 
 def run_1y_live():
+    import time, traceback
+    try:
+        return _run_1y_live_inner()
+    except Exception as e:
+        return f'ERR: {e}'
+
+def _run_1y_live_inner():
     import time
     idxs = [("BANKNIFTY", 30), ("FINNIFTY", 60), ("NIFTY 50", 65)]
     data_all = {}
