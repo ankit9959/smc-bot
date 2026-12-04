@@ -398,7 +398,7 @@ def run_1y_live():
             adx_v[k] = adx
         data_all[name] = (lot, rows, adx_v)
 
-    def build_evs(sl_mode):
+    def test_sl(lbl, back_c, max_r_pct):
         evs = []
         for name, (lot, rows, adx_v) in data_all.items():
             n, done = len(rows), set()
@@ -413,14 +413,9 @@ def run_1y_live():
                 sig = "CE" if (p9 <= p21 and e9 > e21 and c > e200) else ("PE" if (p9 >= p21 and e9 < e21 and c < e200) else None)
                 if not sig: continue
                 ent = c
-                if sl_mode == "swing5":
-                    sl = min(rows[j][2] for j in range(i-5, i+1)) if sig == "CE" else max(rows[j][1] for j in range(i-5, i+1))
-                elif sl_mode == "c5":
-                    sl = (lo - 5.0) if sig == "CE" else (hi + 5.0)
-                else:
-                    sl = (lo - 10.0) if sig == "CE" else (hi + 10.0)
+                sl = min(rows[j][2] for j in range(i-back_c, i+1)) if sig == "CE" else max(rows[j][1] for j in range(i-back_c, i+1))
                 risk = abs(ent - sl)
-                if risk <= 2.0 or risk / ent > 0.01: continue
+                if risk <= 0 or risk / ent < 0.0005 or risk / ent > max_r_pct: continue
                 sl_r, res_r, ex_dt, end_j = -1.0, 0.0, dt, i
                 for j in range(i+1, n):
                     dtj, hj, lj, cj = rows[j][:4]
@@ -439,46 +434,35 @@ def run_1y_live():
                 done.add(day)
                 evs.append((dt, ex_dt, name, cost1, pnl1))
         evs.sort(key=lambda x: (x[0], x[2]))
-        return evs
-
-    def sim(evs, start_cap, comp=True):
-        bal, added, low, tk, sk, wins, act, by_m = float(start_cap), 0.0, float(start_cap), 0, 0, 0, [], {}
+        bal, added, low, tk, sk, wins, act, by_m = 15000.0, 0.0, 15000.0, 0, 0, 0, [], {}
         for ed, xd, nm, cost1, pnl1 in evs:
             act_n = []
             for a_xd, a_m, a_p, a_ym in act:
                 if a_xd <= ed:
                     bal += a_p; low = min(low, bal); by_m[a_ym] += a_p
-                    if bal < start_cap: top = start_cap - bal; bal += top; added += top
+                    if bal < 15000.0: top = 15000.0 - bal; bal += top; added += top
                 else: act_n.append((a_xd, a_m, a_p, a_ym))
             act = act_n
             ym = ed.strftime("%Y-%m"); by_m.setdefault(ym, 0.0)
             free = bal - sum(x[1] for x in act)
             if free < cost1: sk += 1; continue
             step = max(25000.0, cost1)
-            lots = min(max(1, int(bal // step)), int(free // cost1)) if comp else 1
+            lots = min(max(1, int(bal // step)), int(free // cost1))
             net = (pnl1 * lots) - (55.0 + 10.0 * (lots - 1))
             tk += 1
             if net > 0: wins += 1
             act.append((xd, lots * cost1, net, ym))
         for _, _, a_p, a_ym in act:
             bal += a_p; low = min(low, bal); by_m[a_ym] += a_p
-            if bal < start_cap: top = start_cap - bal; bal += top; added += top
+            if bal < 15000.0: top = 15000.0 - bal; bal += top; added += top
         pm = sum(1 for v in by_m.values() if v > 0)
         nm_c = sum(1 for v in by_m.values() if v <= 0)
         wr = (wins * 100 / tk) if tk else 0
-        return tk, sk, wr, pm, nm_c, added, low, bal, bal - (start_cap + added)
+        return f"<b>{lbl}</b>\nT:{tk} S:{sk} | Win:{wr:.0f}% | {pm}W/{nm_c}L\nAdd:₹{added:,.0f} | Low:₹{low:,.0f} | Final:₹{bal:,.0f} | <b>Net:₹{bal-(15000+added):+,.0f}</b>"
 
-    ev_sw = build_evs("swing5")
-    ev_c5 = build_evs("c5")
-    ev_c10 = build_evs("c10")
-
-    out = ["<b>1) DYNAMIC ATM (Delta 0.50 | Monthly Cost)</b>"]
-    for lbl, sc in [("₹15,000 Start", 15000.0), ("₹25,000 Start", 25000.0), ("₹50,000 Start", 50000.0)]:
-        t, s, w, p, n_m, add, lo, fn, net = sim(ev_sw, sc, True)
-        out.append(f"<b>{lbl}</b>: T:{t} S:{s} | Win:{w:.0f}% | {p}W/{n_m}L\nAdd:₹{add:,.0f} | Low:₹{lo:,.0f} | Final:₹{fn:,.0f} | <b>Net:₹{net:+,.0f}</b>")
-
-    out.append("\n<b>2) TIGHT SL TEST (Entry Candle ±5/10pt vs 5-Candle)</b>")
-    for lbl, ev in [("A) 5-Candle Swing SL", ev_sw), ("B) Entry Candle ±10pt SL", ev_c10), ("C) Entry Candle ±5pt SL", ev_c5)]:
-        t, s, w, p, n_m, add, lo, fn, net = sim(ev, 25000.0, True)
-        out.append(f"<b>{lbl}</b> (25k): T:{t} S:{s} | Win:{w:.0f}% | {p}W/{n_m}L | Low:₹{lo:,.0f} | <b>Net:₹{net:+,.0f}</b>")
-    return "\n".join(out)
+    return "<b>1Y ATM SL SWEET-SPOT TEST (₹15K Start)</b>\n\n" + "\n\n".join([
+        test_sl("A) 5-Candle SL (<=1.0%)", 5, 0.01),
+        test_sl("B) 3-Candle SL (<=1.0%)", 2, 0.01),
+        test_sl("C) 2-Candle SL (<=1.0%)", 1, 0.01),
+        test_sl("D) 5-Candle SL (Max 0.45% Risk)", 5, 0.0045),
+    ])
