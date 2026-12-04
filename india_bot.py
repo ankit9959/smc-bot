@@ -6,8 +6,8 @@ IST = timezone(timedelta(hours=5, minutes=30))
 HDR = {"User-Agent": "Mozilla/5.0"}
 
 INDICES = [
-    ("BANKNIFTY", "%5ENSEBANK", 30, 100, (260, 665)),
-    ("FINNIFTY", "NIFTY_FIN_SERVICE.NS", 60, 50, (130, 333)),
+    ("BANKNIFTY", "%5ENSEBANK", 30, 100, (250, 300)),
+    ("FINNIFTY", "NIFTY_FIN_SERVICE.NS", 60, 50, (125, 150)),
     ("NIFTY 50", "%5ENSEI", 65, 50, (100, 150)),
 ]
 
