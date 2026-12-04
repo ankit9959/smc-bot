@@ -467,9 +467,11 @@ def _run_1y_live_inner():
         wr = (wins * 100 / tk) if tk else 0
         return f"<b>{lbl}</b>\nT:{tk} S:{sk} | Win:{wr:.0f}% | {pm}W/{nm_c}L\nAdd:₹{added:,.0f} | Low:₹{low:,.0f} | Final:₹{bal:,.0f} | <b>Net:₹{bal-(15000+added):+,.0f}</b>"
 
-    return "<b>1Y ATM SL SWEET-SPOT TEST (₹15K Start)</b>\n\n" + "\n\n".join([
-        test_sl("A) 5-Candle SL (Max 1.0%)", 5, 0.01),
-        test_sl("B) 3-Candle SL (Max 1.0%)", 2, 0.01),
-        test_sl("C) 2-Candle SL (Max 1.0%)", 1, 0.01),
-        test_sl("D) 5-Candle SL (Max 0.45% Risk)", 5, 0.0045),
+    return "<b>1Y ATM SL: 5 TO 10 CANDLES (₹15K)</b>\n\n" + "\n\n".join([
+        test_sl("5) 5-Candle SL (Live)", 5, 0.01),
+        test_sl("6) 6-Candle SL", 6, 0.01),
+        test_sl("7) 7-Candle SL", 7, 0.01),
+        test_sl("8) 8-Candle SL", 8, 0.01),
+        test_sl("9) 9-Candle SL", 9, 0.01),
+        test_sl("10) 10-Candle SL", 10, 0.01),
     ])
