@@ -374,12 +374,9 @@ def run_1y_monday():
 def run_1y_live():
     rows = fetch_1y_5m("NIFTY 50")
     n, lot, cost1 = len(rows), 65, 8125.0
-    e20_v, adx_v = [0.0]*n, [0.0]*n
-    e20 = None
+    adx_v, pdi_v, ndi_v = [0.0]*n, [0.0]*n, [0.0]*n
     atr = psm = nsm = adx = 0.0
     for k, (dt, h, l, c, e9, e21, e200) in enumerate(rows):
-        e20 = c if e20 is None else c * (2/21) + e20 * (19/21)
-        e20_v[k] = e20
         if k == 0: continue
         _, ph, pl, pc = rows[k-1][:4]
         tr = max(h - l, abs(h - pc), abs(l - pc))
@@ -393,9 +390,9 @@ def run_1y_live():
         ndi = (100 * nsm / atr) if atr > 0 else 0.0
         dx = (100 * abs(pdi - ndi) / (pdi + ndi)) if (pdi + ndi) > 0 else 0.0
         adx = adx * (13/14) + dx / 14
-        adx_v[k] = adx
+        adx_v[k], pdi_v[k], ndi_v[k] = adx, pdi, ndi
 
-    def test_920(lbl, days_ok, full_day, adx_min):
+    def test_adx(lbl, days_ok, full_day, adx_min, use_200):
         evs, done = [], set()
         for i in range(250, n - 1):
             dt, hi, lo, c, e9, e21, e200 = rows[i]
@@ -407,13 +404,16 @@ def run_1y_live():
             else:
                 if not (("09:20" <= hm <= "10:30") or ("13:30" <= hm <= "14:30")): continue
             if adx_v[i] < adx_min: continue
-            p9, p20, c20 = rows[i-1][4], e20_v[i-1], e20_v[i]
-            sig = "CE" if (p9 <= p20 and e9 > c20) else ("PE" if (p9 >= p20 and e9 < c20) else None)
+            sig = None
+            if pdi_v[i] > ndi_v[i] and pdi_v[i-1] <= ndi_v[i-1]:
+                if not use_200 or c > e200: sig = "CE"
+            elif ndi_v[i] > pdi_v[i] and ndi_v[i-1] <= pdi_v[i-1]:
+                if not use_200 or c < e200: sig = "PE"
             if not sig: continue
             ent = c
-            sl = (rows[i-1][2] - 10.0) if sig == "CE" else (rows[i-1][1] + 10.0)
+            sl = min(rows[j][2] for j in range(i-5, i+1)) if sig == "CE" else max(rows[j][1] for j in range(i-5, i+1))
             risk = abs(ent - sl)
-            if risk <= 5.0 or risk / ent > 0.01: continue
+            if risk <= 0 or risk / ent < 0.0005 or risk / ent > 0.01: continue
             sl_r, res_r, end_j = -1.0, 0.0, i
             for j in range(i+1, n):
                 dtj, hj, lj, cj = rows[j][:4]
@@ -448,9 +448,9 @@ def run_1y_live():
         tc, wc, pc, nc, ac, lc, fc, netc = sim(True)
         return f"<b>{lbl}</b>\n1L: T:{t1} Win:{w1:.0f}% | Low:₹{l1:,.0f} | <b>₹{net1:+,.0f}</b>\n8k/L: {pc}W/{nc}L | Add:₹{ac:,.0f} | Final:₹{fc:,.0f} | <b>Net:₹{netc:+,.0f}</b>"
 
-    return f"<b>1Y NIFTY 9/20 CROSS (No 200EMA | +10pt SL)</b>\n\n" + "\n\n".join([
-        test_920("1) 9/20 Cross (5D, FullDay)", (0,1,2,3,4), True, 0.0),
-        test_920("2) 9/20 Cross (5D, 2 Win)", (0,1,2,3,4), False, 0.0),
-        test_920("3) 9/20 + ADX>=22 (5D, FullDay)", (0,1,2,3,4), True, 22.0),
-        test_920("4) 9/20 + ADX>=22 (T/W/F, 2 Win)", (1,2,4), False, 22.0),
+    return f"<b>1Y NIFTY PURE ADX (+DI/-DI) TEST</b>\n\n" + "\n\n".join([
+        test_adx("1) +DI/-DI ADX>=22 (5D, FullDay)", (0,1,2,3,4), True, 22.0, False),
+        test_adx("2) +DI/-DI ADX>=25 (5D, FullDay)", (0,1,2,3,4), True, 25.0, False),
+        test_adx("3) +DI/-DI + 200EMA (5D, 2 Win)", (0,1,2,3,4), False, 22.0, True),
+        test_adx("4) +DI/-DI + 200EMA (T/W/F, 2 Win)", (1,2,4), False, 22.0, True),
     ])
