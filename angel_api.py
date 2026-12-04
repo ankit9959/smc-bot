@@ -372,83 +372,67 @@ def run_1y_monday():
     return "\n".join(lines)
 
 def run_1y_live():
-    import time
-    def fetch_bse_sx():
-        ak, _, _, _, px = _cfg()
-        jwt, _ = ensure_login()
-        if not jwt: return []
-        end = datetime.now(IST)
-        all_r, seen = [], set()
-        for k in range(12, 0, -1):
-            f_dt, t_dt = end - timedelta(days=k * 30), end - timedelta(days=(k - 1) * 30)
-            p = {"exchange": "BSE", "symboltoken": "99919000", "interval": "FIVE_MINUTE", "fromdate": f_dt.strftime("%Y-%m-%d 09:15"), "todate": t_dt.strftime("%Y-%m-%d 15:30")}
-            for _ in range(3):
-                try:
-                    r = requests.post(CANDLE_URL, headers=_hdr(ak, jwt), json=p, proxies=px, timeout=15).json()
-                    data = r.get("data") or []
-                    if data:
-                        for x in data:
-                            ts = int(datetime.fromisoformat(x[0]).timestamp())
-                            if ts not in seen:
-                                seen.add(ts)
-                                all_r.append((datetime.fromtimestamp(ts, IST), float(x[2]), float(x[3]), float(x[4])))
-                        break
-                except Exception: pass
-                time.sleep(1.0)
-            time.sleep(0.5)
-        all_r.sort(key=lambda z: z[0])
-        out, e9, e21, e200 = [], None, None, None
-        for dt, h, l, c in all_r:
-            e9 = c if e9 is None else c * 0.2 + e9 * 0.8
-            e21 = c if e21 is None else c * (2/22) + e21 * (20/22)
-            e200 = c if e200 is None else c * (2/201) + e200 * (199/201)
-            out.append((dt, h, l, c, e9, e21, e200))
-        return out
+    rows = fetch_1y_5m("NIFTY 50")
+    n, lot, cost1 = len(rows), 65, 8125.0
+    adx_v, atr_v, st_dir = [0.0]*n, [0.0]*n, [1]*n
+    atr = psm = nsm = adx = 0.0
+    f_up, f_dn, dir_s = 0.0, 0.0, 1
+    for k, (dt, h, l, c, e9, e21, e200) in enumerate(rows):
+        if k == 0: continue
+        _, ph, pl, pc = rows[k-1][:4]
+        tr = max(h - l, abs(h - pc), abs(l - pc))
+        up, dn = h - ph, pl - l
+        pdm = up if (up > dn and up > 0) else 0.0
+        ndm = dn if (dn > up and dn > 0) else 0.0
+        atr = atr * (13/14) + tr / 14
+        psm = psm * (13/14) + pdm / 14
+        nsm = nsm * (13/14) + ndm / 14
+        pdi = (100 * psm / atr) if atr > 0 else 0.0
+        ndi = (100 * nsm / atr) if atr > 0 else 0.0
+        dx = (100 * abs(pdi - ndi) / (pdi + ndi)) if (pdi + ndi) > 0 else 0.0
+        adx = adx * (13/14) + dx / 14
+        adx_v[k], atr_v[k] = adx, atr
+        hl2 = (h + l) / 2.0
+        bu, bd = hl2 + 3.0 * atr, hl2 - 3.0 * atr
+        f_up = bu if (bu < f_up or pc > f_up or k == 1) else f_up
+        f_dn = bd if (bd > f_dn or pc < f_dn or k == 1) else f_dn
+        if c > f_up: dir_s = 1
+        elif c < f_dn: dir_s = -1
+        st_dir[k] = dir_s
 
-    idxs = [("BANKNIFTY", 30, 8250.0), ("FINNIFTY", 60, 8250.0), ("NIFTY 50", 65, 8125.0), ("SENSEX", 20, 8000.0)]
-    evs, dbg = [], []
-    for name, lot, cost1 in idxs:
-        time.sleep(1.5)
-        rows = fetch_bse_sx() if name == "SENSEX" else fetch_1y_5m(name)
-        n = len(rows)
-        adx_v = [0.0] * n
-        atr = psm = nsm = adx = 0.0
-        for k, (dt, h, l, c, e9, e21, e200) in enumerate(rows):
-            if k == 0: continue
-            _, ph, pl, pc = rows[k-1][:4]
-            tr = max(h - l, abs(h - pc), abs(l - pc))
-            up, dn = h - ph, pl - l
-            pdm = up if (up > dn and up > 0) else 0.0
-            ndm = dn if (dn > up and dn > 0) else 0.0
-            atr = atr * (13/14) + tr / 14
-            psm = psm * (13/14) + pdm / 14
-            nsm = nsm * (13/14) + ndm / 14
-            pdi = (100 * psm / atr) if atr > 0 else 0.0
-            ndi = (100 * nsm / atr) if atr > 0 else 0.0
-            dx = (100 * abs(pdi - ndi) / (pdi + ndi)) if (pdi + ndi) > 0 else 0.0
-            adx = adx * (13/14) + dx / 14
-            adx_v[k] = adx
-        done = set()
-        for i in range(250, len(rows) - 1):
+    def test_ni(lbl, days_ok, full_day, adx_min, mode):
+        evs, done = [], set()
+        for i in range(250, n - 1):
             dt, hi, lo, c, e9, e21, e200 = rows[i]
             day = dt.date()
             if day in done: continue
+            if dt.weekday() not in days_ok: continue
             hm = dt.strftime("%H:%M")
-            if dt.weekday() not in (1, 2, 4): continue
-            if not (("09:20" <= hm <= "10:30") or ("13:30" <= hm <= "14:30")): continue
-            if adx_v[i] < 22.0: continue
-            p9, p21 = rows[i-1][4], rows[i-1][5]
-            sig = "CE" if (p9 <= p21 and e9 > e21 and c > e200) else ("PE" if (p9 >= p21 and e9 < e21 and c < e200) else None)
+            if full_day:
+                if not ("09:20" <= hm <= "14:30"): continue
+            else:
+                if not (("09:20" <= hm <= "10:30") or ("13:30" <= hm <= "14:30")): continue
+            if adx_v[i] < adx_min: continue
+            p9, p21, pc = rows[i-1][4], rows[i-1][5], rows[i-1][3]
+            sig = None
+            if mode == "ema":
+                sig = "CE" if (p9 <= p21 and e9 > e21 and c > e200) else ("PE" if (p9 >= p21 and e9 < e21 and c < e200) else None)
+            elif mode == "pb":
+                if c > e200 and e9 > e21 and lo <= e21 and c > e9 and pc <= rows[i-1][4]: sig = "CE"
+                elif c < e200 and e9 < e21 and hi >= e21 and c < e9 and pc >= rows[i-1][4]: sig = "PE"
+            elif mode == "st":
+                if st_dir[i] == 1 and st_dir[i-1] == -1 and c > e200: sig = "CE"
+                elif st_dir[i] == -1 and st_dir[i-1] == 1 and c < e200: sig = "PE"
             if not sig: continue
             ent = c
             sl = min(rows[j][2] for j in range(i-5, i+1)) if sig == "CE" else max(rows[j][1] for j in range(i-5, i+1))
             risk = abs(ent - sl)
             if risk <= 0 or risk / ent < 0.0005 or risk / ent > 0.01: continue
-            sl_r, res_r, ex_dt, end_j = -1.0, 0.0, dt, i
-            for j in range(i+1, len(rows)):
+            sl_r, res_r, end_j = -1.0, 0.0, i
+            for j in range(i+1, n):
                 dtj, hj, lj, cj = rows[j][:4]
                 if dtj.date() != day: break
-                end_j, ex_dt = j, dtj
+                end_j = j
                 lo_r = ((lj - ent) if sig == "CE" else (ent - hj)) / risk
                 hi_r = ((hj - ent) if sig == "CE" else (ent - lj)) / risk
                 cl_r = ((cj - ent) if sig == "CE" else (ent - cj)) / risk
@@ -458,47 +442,32 @@ def run_1y_live():
                 if dtj.strftime("%H:%M") >= "15:15": res_r = cl_r; break
             pnl1 = (res_r * risk * 0.35 * lot) - ((end_j - i) * 0.15 * lot)
             done.add(day)
-            evs.append((dt, ex_dt, name, cost1, pnl1))
-        dbg.append(f"{name[:2]}:{n}c/{sum(1 for x in evs if x[2]==name)}T")
-    evs.sort(key=lambda x: (x[0], x[2]))
+            evs.append((dt.strftime("%Y-%m"), pnl1))
 
-    def sim(allowed, comp):
-        bal, added, low, tk, sk, wins, act, by_m = 20000.0, 0.0, 20000.0, 0, 0, 0, [], {}
-        for ed, xd, nm, cost1, pnl1 in evs:
-            if nm not in allowed: continue
-            act_n = []
-            for a_xd, a_m, a_p, a_ym in act:
-                if a_xd <= ed:
-                    bal += a_p; low = min(low, bal); by_m[a_ym] += a_p
-                    if bal < 20000.0: top = 20000.0 - bal; bal += top; added += top
-                else: act_n.append((a_xd, a_m, a_p, a_ym))
-            act = act_n
-            ym = ed.strftime("%Y-%m"); by_m.setdefault(ym, 0.0)
-            free = bal - sum(x[1] for x in act)
-            if free < cost1: sk += 1; continue
-            lots = min(max(1, int(bal // 20000.0)), int(free // cost1)) if comp else 1
-            net = (pnl1 * lots) - (55.0 + 10.0 * (lots - 1))
-            tk += 1
-            if net > 0: wins += 1
-            act.append((xd, lots * cost1, net, ym))
-        for _, _, a_p, a_ym in act:
-            bal += a_p; low = min(low, bal); by_m[a_ym] += a_p
-            if bal < 20000.0: top = 20000.0 - bal; bal += top; added += top
-        pm = sum(1 for v in by_m.values() if v > 0)
-        nm_c = sum(1 for v in by_m.values() if v <= 0)
-        wr = (wins * 100 / tk) if tk else 0
-        return tk, sk, wr, pm, nm_c, added, low, bal, bal - (20000.0 + added)
+        def sim(comp):
+            bal, add, low, tk, wins, by_m = 14622.0, 0.0, 14622.0, 0, 0, {}
+            for ym, p1 in evs:
+                by_m.setdefault(ym, 0.0)
+                lots = min(max(1, int(bal // 8000.0)), int(bal // cost1)) if comp else 1
+                if lots <= 0: lots = 1
+                net = (p1 * lots) - (55.0 + 10.0 * (lots - 1))
+                bal += net; low = min(low, bal); by_m[ym] += net; tk += 1
+                if net > 0: wins += 1
+                if bal < 8500.0: top = 14622.0 - bal; bal += top; add += top
+            pm = sum(1 for v in by_m.values() if v > 0)
+            nm_c = sum(1 for v in by_m.values() if v <= 0)
+            wr = (wins * 100 / tk) if tk else 0
+            return tk, wr, pm, nm_c, add, low, bal, bal - (14622.0 + add)
 
-    out = ["<b>1Y TEST: BA / NI / FI / SENSEX (₹20K)</b>", "Data: " + " | ".join(dbg)]
-    tests = [
-        ("1) BA + FI + NI", {"BANKNIFTY", "FINNIFTY", "NIFTY 50"}),
-        ("2) BA + NI (No FI)", {"BANKNIFTY", "NIFTY 50"}),
-        ("3) BA + NI + SENSEX", {"BANKNIFTY", "NIFTY 50", "SENSEX"}),
-        ("4) NI + SENSEX (Weekly)", {"NIFTY 50", "SENSEX"}),
-        ("5) Only NIFTY 50", {"NIFTY 50"}),
-    ]
-    for lbl, alw in tests:
-        t1, s1, w1, p1, n1, a1, l1, f1, net1 = sim(alw, False)
-        tc, sck, wc, pc, nc, ac, lc, fc, netc = sim(alw, True)
-        out.append(f"\n<b>{lbl}</b>\n1L: T:{t1} S:{s1} | Win:{w1:.0f}% | Low:₹{l1:,.0f} | <b>₹{net1:+,.0f}</b>\nComp: {pc}W/{nc}L | Add:₹{ac:,.0f} | Final:₹{fc:,.0f} | <b>Net:₹{netc:+,.0f}</b>")
-    return "\n".join(out)
+        t1, w1, _, _, a1, l1, _, net1 = sim(False)
+        tc, wc, pc, nc, ac, lc, fc, netc = sim(True)
+        return f"<b>{lbl}</b>\n1L: T:{t1} Win:{w1:.0f}% | Low:₹{l1:,.0f} | <b>₹{net1:+,.0f}</b>\n8k/L: {pc}W/{nc}L | Add:₹{ac:,.0f} | Low:₹{lc:,.0f} | Final:₹{fc:,.0f} | <b>Net:₹{netc:+,.0f}</b>"
+
+    return f"<b>1Y ONLY NIFTY TEST ({n}c | 1L per ₹8k)</b>\n\n" + "\n\n".join([
+        test_ni("1) COMBO (T/W/F, 2Win, ADX>=22)", (1,2,4), False, 22.0, "ema"),
+        test_ni("2) COMBO (All 5D, 2Win, ADX>=22)", (0,1,2,3,4), False, 22.0, "ema"),
+        test_ni("3) COMBO (All 5D, FullDay, ADX>=22)", (0,1,2,3,4), True, 22.0, "ema"),
+        test_ni("4) 9/21+200 (All 5D, FullDay, ADX>=20)", (0,1,2,3,4), True, 20.0, "ema"),
+        test_ni("5) 21EMA Pullback (All 5D, ADX>=22)", (0,1,2,3,4), True, 22.0, "pb"),
+        test_ni("6) Supertrend(10,3)+200 (5D, ADX>=22)", (0,1,2,3,4), True, 22.0, "st"),
+    ])
