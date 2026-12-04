@@ -372,85 +372,96 @@ def run_1y_monday():
     return "\n".join(lines)
 
 def run_1y_live():
-    rows = fetch_1y_5m("NIFTY 50")
-    n, lot, cost1 = len(rows), 65, 8125.0
-    adx_v, pdi_v, ndi_v = [0.0]*n, [0.0]*n, [0.0]*n
-    atr = psm = nsm = adx = 0.0
-    for k, (dt, h, l, c, e9, e21, e200) in enumerate(rows):
-        if k == 0: continue
-        _, ph, pl, pc = rows[k-1][:4]
-        tr = max(h - l, abs(h - pc), abs(l - pc))
-        up, dn = h - ph, pl - l
-        pdm = up if (up > dn and up > 0) else 0.0
-        ndm = dn if (dn > up and dn > 0) else 0.0
-        atr = atr * (13/14) + tr / 14
-        psm = psm * (13/14) + pdm / 14
-        nsm = nsm * (13/14) + ndm / 14
-        pdi = (100 * psm / atr) if atr > 0 else 0.0
-        ndi = (100 * nsm / atr) if atr > 0 else 0.0
-        dx = (100 * abs(pdi - ndi) / (pdi + ndi)) if (pdi + ndi) > 0 else 0.0
-        adx = adx * (13/14) + dx / 14
-        adx_v[k], pdi_v[k], ndi_v[k] = adx, pdi, ndi
-
-    def test_adx(lbl, days_ok, full_day, adx_min, use_200):
-        evs, done = [], set()
-        for i in range(250, n - 1):
-            dt, hi, lo, c, e9, e21, e200 = rows[i]
-            day = dt.date()
-            if day in done or dt.weekday() not in days_ok: continue
-            hm = dt.strftime("%H:%M")
-            if full_day:
-                if not ("09:20" <= hm <= "14:30"): continue
-            else:
+    import time
+    def analyze(idxs_list, title):
+        all_tr = []
+        for name, lot in idxs_list:
+            time.sleep(1.0)
+            rows = fetch_1y_5m(name)
+            n = len(rows)
+            adx_v = [0.0]*n
+            atr = psm = nsm = adx = 0.0
+            for k, (dt, h, l, c, e9, e21, e200) in enumerate(rows):
+                if k == 0: continue
+                _, ph, pl, pc = rows[k-1][:4]
+                tr = max(h - l, abs(h - pc), abs(l - pc))
+                up, dn = h - ph, pl - l
+                pdm = up if (up > dn and up > 0) else 0.0
+                ndm = dn if (dn > up and dn > 0) else 0.0
+                atr = atr * (13/14) + tr / 14
+                psm = psm * (13/14) + pdm / 14
+                nsm = nsm * (13/14) + ndm / 14
+                pdi = (100 * psm / atr) if atr > 0 else 0.0
+                ndi = (100 * nsm / atr) if atr > 0 else 0.0
+                dx = (100 * abs(pdi - ndi) / (pdi + ndi)) if (pdi + ndi) > 0 else 0.0
+                adx = adx * (13/14) + dx / 14
+                adx_v[k] = adx
+            done = set()
+            for i in range(250, n - 1):
+                dt, hi, lo, c, e9, e21, e200 = rows[i]
+                day = dt.date()
+                if day in done or dt.weekday() not in (1, 2, 4): continue
+                hm = dt.strftime("%H:%M")
                 if not (("09:20" <= hm <= "10:30") or ("13:30" <= hm <= "14:30")): continue
-            if adx_v[i] < adx_min: continue
-            sig = None
-            if pdi_v[i] > ndi_v[i] and pdi_v[i-1] <= ndi_v[i-1]:
-                if not use_200 or c > e200: sig = "CE"
-            elif ndi_v[i] > pdi_v[i] and ndi_v[i-1] <= pdi_v[i-1]:
-                if not use_200 or c < e200: sig = "PE"
-            if not sig: continue
-            ent = c
-            sl = min(rows[j][2] for j in range(i-5, i+1)) if sig == "CE" else max(rows[j][1] for j in range(i-5, i+1))
-            risk = abs(ent - sl)
-            if risk <= 0 or risk / ent < 0.0005 or risk / ent > 0.01: continue
-            sl_r, res_r, end_j = -1.0, 0.0, i
-            for j in range(i+1, n):
-                dtj, hj, lj, cj = rows[j][:4]
-                if dtj.date() != day: break
-                end_j = j
-                lo_r = ((lj - ent) if sig == "CE" else (ent - hj)) / risk
-                hi_r = ((hj - ent) if sig == "CE" else (ent - lj)) / risk
-                cl_r = ((cj - ent) if sig == "CE" else (ent - cj)) / risk
-                if lo_r <= sl_r: res_r = sl_r; break
-                if hi_r >= 1.0: sl_r = max(sl_r, float(int(hi_r) - 1))
-                if hi_r >= 1.5: sl_r = max(sl_r, 0.5)
-                if dtj.strftime("%H:%M") >= "15:15": res_r = cl_r; break
-            evs.append((dt.strftime("%Y-%m"), (res_r * risk * 0.35 * lot) - ((end_j - i) * 0.15 * lot)))
-            done.add(day)
+                if adx_v[i] < 22.0: continue
+                p9, p21 = rows[i-1][4], rows[i-1][5]
+                sig = "CE" if (p9 <= p21 and e9 > e21 and c > e200) else ("PE" if (p9 >= p21 and e9 < e21 and c < e200) else None)
+                if not sig: continue
+                ent = c
+                sl = min(rows[j][2] for j in range(i-5, i+1)) if sig == "CE" else max(rows[j][1] for j in range(i-5, i+1))
+                risk = abs(ent - sl)
+                if risk <= 0 or risk / ent < 0.0005 or risk / ent > 0.01: continue
+                max_r, hit_sl_first = 0.0, False
+                bars_list = []
+                for j in range(i+1, n):
+                    dtj, hj, lj, cj = rows[j][:4]
+                    if dtj.date() != day: break
+                    lo_r = ((lj - ent) if sig == "CE" else (ent - hj)) / risk
+                    hi_r = ((hj - ent) if sig == "CE" else (ent - lj)) / risk
+                    cl_r = ((cj - ent) if sig == "CE" else (ent - cj)) / risk
+                    bars_list.append((lo_r, hi_r, cl_r, j - i, dtj.strftime("%H:%M") >= "15:15"))
+                # Track max R reached BEFORE hitting -1R SL
+                mr = 0.0
+                for lo_r, hi_r, cl_r, _, eod in bars_list:
+                    if lo_r <= -1.0: break
+                    mr = max(mr, hi_r)
+                    if eod: break
+                # Also compute PnL for fixed targets 1..5 vs COMBO trailing
+                def calc_pnl(tgt_r):
+                    sl_r, res_r, ej = -1.0, 0.0, 0
+                    for lo_r, hi_r, cl_r, bd, eod in bars_list:
+                        ej = bd
+                        if lo_r <= sl_r: res_r = sl_r; break
+                        if tgt_r > 0:
+                            if hi_r >= tgt_r: res_r = tgt_r; break
+                        else:
+                            if hi_r >= 1.0: sl_r = max(sl_r, float(int(hi_r) - 1))
+                            if hi_r >= 1.5: sl_r = max(sl_r, 0.5)
+                        if eod: res_r = cl_r; break
+                    return (res_r * risk * 0.35 * lot) - (ej * 0.15 * lot) - 55.0
+                all_tr.append((mr, {t: calc_pnl(t) for t in (0, 1.0, 2.0, 3.0, 4.0, 5.0)}))
+                done.add(day)
 
-        def sim(comp):
-            bal, add, low, tk, wins, by_m = 14622.0, 0.0, 14622.0, 0, 0, {}
-            for ym, p1 in evs:
-                by_m.setdefault(ym, 0.0)
-                lots = min(max(1, int(bal // 8000.0)), int(bal // cost1)) if comp else 1
-                if lots <= 0: lots = 1
-                net = (p1 * lots) - (55.0 + 10.0 * (lots - 1))
-                bal += net; low = min(low, bal); by_m[ym] += net; tk += 1
-                if net > 0: wins += 1
-                if bal < 8500.0: top = 14622.0 - bal; bal += top; add += top
-            pm = sum(1 for v in by_m.values() if v > 0)
-            nm_c = sum(1 for v in by_m.values() if v <= 0)
-            wr = (wins * 100 / tk) if tk else 0
-            return tk, wr, pm, nm_c, add, low, bal, bal - (14622.0 + add)
+        tot = len(all_tr)
+        c1 = sum(1 for m, _ in all_tr if m >= 1.0)
+        c2 = sum(1 for m, _ in all_tr if m >= 2.0)
+        c3 = sum(1 for m, _ in all_tr if m >= 3.0)
+        c4 = sum(1 for m, _ in all_tr if m >= 4.0)
+        c5 = sum(1 for m, _ in all_tr if m >= 5.0)
+        c0 = tot - c1
+        lines_out = [
+            f"<b>{title} (Total: {tot}T)</b>",
+            f"Direct SL (&lt;1R): {c0} ({c0*100//tot if tot else 0}%)",
+            f"1:1 Reached: {c1} ({c1*100//tot if tot else 0}%)",
+            f"1:2 Reached: {c2} ({c2*100//tot if tot else 0}%)",
+            f"1:3 Reached: {c3} ({c3*100//tot if tot else 0}%)",
+            f"1:4 Reached: {c4} ({c4*100//tot if tot else 0}%)",
+            f"1:5 Reached: {c5} ({c5*100//tot if tot else 0}%)",
+            "--- 1-Lot Net Profit ---",
+        ]
+        for lbl, key in [("COMBO Trail", 0), ("Fixed 1:1", 1.0), ("Fixed 1:2", 2.0), ("Fixed 1:3", 3.0), ("Fixed 1:4", 4.0), ("Fixed 1:5", 5.0)]:
+            net = sum(d[key] for _, d in all_tr)
+            lines_out.append(f"{lbl}: <b>₹{net:+,.0f}</b>")
+        return "\n".join(lines_out)
 
-        t1, w1, _, _, a1, l1, _, net1 = sim(False)
-        tc, wc, pc, nc, ac, lc, fc, netc = sim(True)
-        return f"<b>{lbl}</b>\n1L: T:{t1} Win:{w1:.0f}% | Low:₹{l1:,.0f} | <b>₹{net1:+,.0f}</b>\n8k/L: {pc}W/{nc}L | Add:₹{ac:,.0f} | Final:₹{fc:,.0f} | <b>Net:₹{netc:+,.0f}</b>"
-
-    return f"<b>1Y NIFTY PURE ADX (+DI/-DI) TEST</b>\n\n" + "\n\n".join([
-        test_adx("1) +DI/-DI ADX>=22 (5D, FullDay)", (0,1,2,3,4), True, 22.0, False),
-        test_adx("2) +DI/-DI ADX>=25 (5D, FullDay)", (0,1,2,3,4), True, 25.0, False),
-        test_adx("3) +DI/-DI + 200EMA (5D, 2 Win)", (0,1,2,3,4), False, 22.0, True),
-        test_adx("4) +DI/-DI + 200EMA (T/W/F, 2 Win)", (1,2,4), False, 22.0, True),
-    ])
+    return analyze([("NIFTY 50", 65)], "1) ONLY NIFTY 50") + "\n\n" + analyze([("BANKNIFTY", 30), ("FINNIFTY", 60), ("NIFTY 50", 65)], "2) ALL 3 (BA+FI+NI)")
