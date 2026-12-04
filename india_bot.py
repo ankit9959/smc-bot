@@ -8,7 +8,7 @@ HDR = {"User-Agent": "Mozilla/5.0"}
 INDICES = [
     ("BANKNIFTY", "%5ENSEBANK", 30, 100, (260, 665)),
     ("FINNIFTY", "NIFTY_FIN_SERVICE.NS", 60, 50, (130, 333)),
-    ("NIFTY 50", "%5ENSEI", 65, 50, (120, 307)),
+    ("NIFTY 50", "%5ENSEI", 65, 50, (100, 150)),
 ]
 
 _last_candle_ts = {}
@@ -157,9 +157,7 @@ def _health_report():
 def _get_candles(name, sym):
     cd = angel_api.get_5m_candles(name)
     if cd and len(cd) >= 210: return cd, "Angel"
-    r = requests.get(f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range=5d&interval=5m", headers=HDR, timeout=10).json()["chart"]["result"][0]
-    q, ts = r["indicators"]["quote"][0], r["timestamp"]
-    return [{"t":ts[k],"h":float(q["high"][k]),"l":float(q["low"][k]),"c":float(q["close"][k])} for k in range(len(ts)) if q["open"][k] and q["close"][k]], "Yahoo"
+    return None, "AngelErr"
 
 def _adx(cd):
     atr = psm = nsm = adx = 0.0
@@ -220,7 +218,7 @@ def scan_india_5m_ema():
     for name, sym, lot, step, pr in INDICES:
         try:
             cd, _ = _get_candles(name, sym)
-            if len(cd) < 210: continue
+            if not cd or len(cd) < 210: continue
             _check_active_trades(name, cd[-1]["c"], now)
             in_win = (9*60+20 <= mins < 10*60+30) or (13*60+30 <= mins < 14*60+30)
             if name in _active_india or name in _done_today or _daily_count >= 3 or not in_win: continue
