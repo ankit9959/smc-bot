@@ -468,8 +468,8 @@ def _run_1y_live_inner():
         return f"<b>{lbl}</b>\nT:{tk} S:{sk} | Win:{wr:.0f}% | {pm}W/{nm_c}L\nAdd:₹{added:,.0f} | Low:₹{low:,.0f} | Final:₹{bal:,.0f} | <b>Net:₹{bal-(15000+added):+,.0f}</b>"
 
     return "<b>1Y ATM SL SWEET-SPOT TEST (₹15K Start)</b>\n\n" + "\n\n".join([
-        test_sl("A) 5-Candle SL (<=1.0%)", 5, 0.01),
-        test_sl("B) 3-Candle SL (<=1.0%)", 2, 0.01),
-        test_sl("C) 2-Candle SL (<=1.0%)", 1, 0.01),
+        test_sl("A) 5-Candle SL (Max 1.0%)", 5, 0.01),
+        test_sl("B) 3-Candle SL (Max 1.0%)", 2, 0.01),
+        test_sl("C) 2-Candle SL (Max 1.0%)", 1, 0.01),
         test_sl("D) 5-Candle SL (Max 0.45% Risk)", 5, 0.0045),
     ])
