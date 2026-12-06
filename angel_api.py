@@ -366,18 +366,25 @@ def run_1y_live():
 def _run_1y_live_inner():
     import time
     idxs = [("BANKNIFTY", 30, 8250.0), ("FINNIFTY", 60, 8250.0), ("NIFTY 50", 65, 8125.0)]
-    raw_d = {}
+    periods = [5, 7, 8, 9, 10, 12, 13, 15, 20, 21, 26, 30, 34, 40, 50, 60, 100]
+    fast_p = [5, 7, 8, 9, 10, 12, 13, 15, 20]
+    slow_p = [20, 21, 26, 30, 34, 40, 50, 60, 100]
+    pairs = [(f, s) for f in fast_p for s in slow_p if f < s]
+
+    pair_evs = {pr: [] for pr in pairs}
     for name, lot, cost1 in idxs:
         time.sleep(1.0)
         rows = fetch_1y_5m(name)
         n = len(rows)
-        e10, e50, adx_v = [0.0]*n, [0.0]*n, [0.0]*n
-        v10 = v50 = None
+        emas = {p_len: [0.0]*n for p_len in periods}
+        vals = {p_len: None for p_len in periods}
+        adx_v = [0.0]*n
         atr = psm = nsm = adx = 0.0
         for k, (dt, h, l, c, e9, e21, e200) in enumerate(rows):
-            v10 = c if v10 is None else c*(2/11) + v10*(9/11)
-            v50 = c if v50 is None else c*(2/51) + v50*(49/51)
-            e10[k], e50[k] = v10, v50
+            for p_len in periods:
+                al = 2.0 / (p_len + 1.0)
+                vals[p_len] = c if vals[p_len] is None else c*al + vals[p_len]*(1.0 - al)
+                emas[p_len][k] = vals[p_len]
             if k == 0: continue
             _, ph, pl, pc = rows[k-1][:4]
             tr = max(h - l, abs(h - pc), abs(l - pc))
@@ -392,83 +399,92 @@ def _run_1y_live_inner():
             dx = (100*abs(pdi-ndi)/(pdi+ndi)) if (pdi+ndi) > 0 else 0.0
             adx = adx*(13/14) + dx/14
             adx_v[k] = adx
-        raw_d[name] = (lot, cost1, rows, e10, e50, adx_v)
 
-    def build_evs(mode, adx_min, days_ok):
-        evs = []
-        for name, (lot, cost1, rows, e10, e50, adx_v) in raw_d.items():
-            n, done = len(rows), set()
-            for i in range(250, n - 1):
-                dt, hi, lo, c, e9, e21, e200 = rows[i]
-                day = dt.date()
-                if day in done or dt.weekday() not in days_ok: continue
-                hm = dt.strftime("%H:%M")
-                if not (("09:20" <= hm <= "10:30") or ("13:30" <= hm <= "14:30")): continue
-                if adx_v[i] < adx_min: continue
+        out_cache = {}
+        def get_outcome(i, sig):
+            key = (i, sig)
+            if key in out_cache: return out_cache[key]
+            dt, hi, lo, c = rows[i][:4]
+            day = dt.date()
+            sl = min(rows[j][2] for j in range(i-5, i+1)) if sig == "CE" else max(rows[j][1] for j in range(i-5, i+1))
+            risk = abs(c - sl)
+            if risk <= 0 or risk / c < 0.0005 or risk / c > 0.01:
+                out_cache[key] = None; return None
+            sl_r, res_r, ex_dt, end_j = -1.0, 0.0, dt, i
+            for j in range(i+1, n):
+                dtj, hj, lj, cj = rows[j][:4]
+                if dtj.date() != day: break
+                end_j, ex_dt = j, dtj
+                lo_r = ((lj - c) if sig == "CE" else (c - hj)) / risk
+                hi_r = ((hj - c) if sig == "CE" else (c - lj)) / risk
+                cl_r = ((cj - c) if sig == "CE" else (c - cj)) / risk
+                if lo_r <= sl_r: res_r = sl_r; break
+                if hi_r >= 1.0: sl_r = max(sl_r, float(int(hi_r) - 1))
+                if hi_r >= 1.5: sl_r = max(sl_r, 0.5)
+                if dtj.strftime("%H:%M") >= "15:15": res_r = cl_r; break
+            pnl1 = (res_r * risk * 0.35 * lot) - ((end_j - i) * 0.15 * lot)
+            out_cache[key] = (ex_dt, pnl1)
+            return out_cache[key]
+
+        for i in range(250, n - 1):
+            dt, hi, lo, c, e9, e21, e200 = rows[i]
+            hm = dt.strftime("%H:%M")
+            if not (("09:20" <= hm <= "10:30") or ("13:30" <= hm <= "14:30")): continue
+            day, wd, av = dt.date(), dt.weekday(), adx_v[i]
+            for f_p, s_p in pairs:
+                ef, es = emas[f_p], emas[s_p]
                 sig = None
-                if mode == "921":
-                    p9, p21 = rows[i-1][4], rows[i-1][5]
-                    if p9 <= p21 and e9 > e21 and c > e200: sig = "CE"
-                    elif p9 >= p21 and e9 < e21 and c < e200: sig = "PE"
-                else:
-                    if e10[i] > e50[i] and e10[i-1] <= e50[i-1] and c > e200: sig = "CE"
-                    elif e10[i] < e50[i] and e10[i-1] >= e50[i-1] and c < e200: sig = "PE"
-                if not sig: continue
-                sl = min(rows[j][2] for j in range(i-5, i+1)) if sig == "CE" else max(rows[j][1] for j in range(i-5, i+1))
-                risk = abs(c - sl)
-                if risk <= 0 or risk / c < 0.0005 or risk / c > 0.01: continue
-                sl_r, res_r, ex_dt, end_j = -1.0, 0.0, dt, i
-                for j in range(i+1, n):
-                    dtj, hj, lj, cj = rows[j][:4]
-                    if dtj.date() != day: break
-                    end_j, ex_dt = j, dtj
-                    lo_r = ((lj - c) if sig == "CE" else (c - hj)) / risk
-                    hi_r = ((hj - c) if sig == "CE" else (c - lj)) / risk
-                    cl_r = ((cj - c) if sig == "CE" else (c - cj)) / risk
-                    if lo_r <= sl_r: res_r = sl_r; break
-                    if hi_r >= 1.0: sl_r = max(sl_r, float(int(hi_r) - 1))
-                    if hi_r >= 1.5: sl_r = max(sl_r, 0.5)
-                    if dtj.strftime("%H:%M") >= "15:15": res_r = cl_r; break
-                pnl1 = (res_r * risk * 0.35 * lot) - ((end_j - i) * 0.15 * lot)
-                done.add(day)
-                evs.append((dt, ex_dt, name, cost1, pnl1))
-        evs.sort(key=lambda x: (x[0], x[2]))
-        return evs
+                if ef[i] > es[i] and ef[i-1] <= es[i-1] and c > e200: sig = "CE"
+                elif ef[i] < es[i] and ef[i-1] >= es[i-1] and c < e200: sig = "PE"
+                if sig:
+                    oc = get_outcome(i, sig)
+                    if oc: pair_evs[(f_p, s_p)].append((dt, oc[0], name, cost1, oc[1], av, wd, day))
 
-    def sim(evs, min_day_bf):
-        bal, add, low, tk, wins, act, by_m = 15000.0, 0.0, 15000.0, 0, 0, [], {}
-        for ed, xd, nm, cost1, pnl1 in evs:
-            if nm != "NIFTY 50" and ed.day < min_day_bf: continue
-            act_n = []
-            for ax, am, ap, aym in act:
-                if ax <= ed:
-                    bal += ap; low = min(low, bal); by_m[aym] += ap
-                    if bal < 15000.0: top = 15000.0 - bal; bal += top; add += top
-                else: act_n.append((ax, am, ap, aym))
-            act = act_n
-            ym = ed.strftime("%Y-%m"); by_m.setdefault(ym, 0.0)
-            free = bal - sum(x[1] for x in act)
-            if free < cost1: continue
-            lots = min(max(1, int(bal // 20000.0)), int(free // cost1))
-            net = (pnl1 * lots) - (55.0 + 10.0 * (lots - 1))
-            tk += 1
-            if net > 0: wins += 1
-            act.append((xd, lots * cost1, net, ym))
-        for _, _, ap, aym in act:
-            bal += ap; low = min(low, bal); by_m[aym] += ap
-            if bal < 15000.0: top = 15000.0 - bal; bal += top; add += top
-        pm = sum(1 for v in by_m.values() if v > 0)
-        nm_c = sum(1 for v in by_m.values() if v <= 0)
-        wr = (wins * 100 / tk) if tk else 0
-        return f"T:{tk} Win:{wr:.0f}% {pm}W/{nm_c}L Low:₹{low:,.0f} Add:₹{add:,.0f} <b>Net:₹{bal-(15000+add):+,.0f}</b>"
+    def eval_grid(min_day_bf):
+        res = []
+        for pr in pairs:
+            evs_p = pair_evs[pr]
+            for adx_m in (0, 15, 18, 20, 22, 25):
+                for d_lbl, d_tup in (("5D", (0,1,2,3,4)), ("TWF", (1,2,4))):
+                    done_d, sel = {}, []
+                    for dt, ex_dt, nm, cost1, pnl1, av, wd, day in evs_p:
+                        if nm != "NIFTY 50" and day.day < min_day_bf: continue
+                        if av < adx_m or wd not in d_tup or (nm, day) in done_d: continue
+                        done_d[(nm, day)] = True
+                        sel.append((dt, ex_dt, nm, cost1, pnl1))
+                    sel.sort(key=lambda x: (x[0], x[2]))
+                    bal, add, low, tk, wins, act, by_m = 15000.0, 0.0, 15000.0, 0, 0, [], {}
+                    for ed, xd, nm, cost1, pnl1 in sel:
+                        act_n = []
+                        for ax, am, ap, aym in act:
+                            if ax <= ed:
+                                bal += ap; low = min(low, bal); by_m[aym] += ap
+                                if bal < 15000.0: top = 15000.0 - bal; bal += top; add += top
+                            else: act_n.append((ax, am, ap, aym))
+                        act = act_n
+                        ym = ed.strftime("%Y-%m"); by_m.setdefault(ym, 0.0)
+                        free = bal - sum(x[1] for x in act)
+                        if free < cost1: continue
+                        lots = min(max(1, int(bal // 20000.0)), int(free // cost1))
+                        net = (pnl1 * lots) - (55.0 + 10.0 * (lots - 1))
+                        tk += 1
+                        if net > 0: wins += 1
+                        act.append((xd, lots * cost1, net, ym))
+                    for _, _, ap, aym in act:
+                        bal += ap; low = min(low, bal); by_m[aym] += ap
+                        if bal < 15000.0: top = 15000.0 - bal; bal += top; add += top
+                    pm = sum(1 for v in by_m.values() if v > 0)
+                    nm_c = sum(1 for v in by_m.values() if v <= 0)
+                    wr = (wins * 100 / tk) if tk else 0
+                    res.append((bal - (15000.0 + add), wr, tk, pm, nm_c, low, add, f"EMA {pr[0]}/{pr[1]} | ADX>={adx_m} | {d_lbl}"))
+        res.sort(reverse=True)
+        return res[:8]
 
-    ev_c = build_evs("921", 22.0, (1,2,4))
-    ev_10 = build_evs("1050", 0.0, (0,1,2,3,4))
-    ev_10a = build_evs("1050", 20.0, (0,1,2,3,4))
-    out = ["<b>HEAD-TO-HEAD: COMBO 9/21 vs 10/50 EMA (₹15K, 1L/20k)</b>"]
-    for title, md in [("ONLY NIFTY 50", 99), ("REALISTIC (NI All + BA/FI 18+)", 18), ("IDEAL ALL 3 (All Month)", 1)]:
-        out.append(f"\n<b>--- {title} ---</b>")
-        out.append(f"COMBO 9/21 (TWF, ADX>=22): {sim(ev_c, md)}")
-        out.append(f"10/50 EMA (5D, No ADX):    {sim(ev_10, md)}")
-        out.append(f"10/50 EMA (5D, ADX>=20):   {sim(ev_10a, md)}")
+    tot_combos = len(pairs) * 6 * 2
+    out = [f"<b>ALL-EMA x ALL-ADX GRID ({tot_combos} Combos | ₹15K, 1L/20k)</b>", "\n<b>TOP 8: REALISTIC (NI All + BA/FI 18+)</b>"]
+    for i, (np, wr, tk, pm, nm_c, lo, ad, lbl) in enumerate(eval_grid(18), 1):
+        out.append(f"{i}) {lbl}\n   T:{tk} Win:{wr:.0f}% {pm}W/{nm_c}L Low:₹{lo:,.0f} <b>₹{np:+,.0f}</b>")
+    out.append("\n<b>TOP 8: ONLY NIFTY 50</b>")
+    for i, (np, wr, tk, pm, nm_c, lo, ad, lbl) in enumerate(eval_grid(99), 1):
+        out.append(f"{i}) {lbl}\n   T:{tk} Win:{wr:.0f}% {pm}W/{nm_c}L Low:₹{lo:,.0f} <b>₹{np:+,.0f}</b>")
     return "\n".join(out)
