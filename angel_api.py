@@ -371,101 +371,111 @@ def _run_1y_live_inner():
         time.sleep(1.0)
         rows = fetch_1y_5m(name)
         n = len(rows)
-        e5, e12, e13, e20, e26, e50, adx_v, rsi_v, st1, st2, h1_up = [0.0]*n, [0.0]*n, [0.0]*n, [0.0]*n, [0.0]*n, [0.0]*n, [0.0]*n, [50.0]*n, [1]*n, [1]*n, [0]*n
-        v5 = v12 = v13 = v20 = v26 = v50 = None
-        atr = psm = nsm = adx = ag = al = 0.0
-        fu1 = fd1 = fu2 = fd2 = 0.0
-        d1 = d2 = 1
-        # 1H EMA 20/50 trend
-        h_e20 = h_e50 = None
-        last_hr = None
-        h_tr = 0
+        e5, e10, e20, e50, e100, adx_v, cci_v, sto_v, ha_c, ha_o, psar = [0.0]*n, [0.0]*n, [0.0]*n, [0.0]*n, [0.0]*n, [0.0]*n, [0.0]*n, [50.0]*n, [0.0]*n, [0.0]*n, [1]*n
+        v5 = v10 = v20 = v50 = v100 = None
+        atr = psm = nsm = adx = 0.0
+        by_d = {}
+        sar, ep, af, up_s = rows[0][2], rows[0][1], 0.02, True
         for k, (dt, h, l, c, e9, e21, e200) in enumerate(rows):
             v5 = c if v5 is None else c*(2/6) + v5*(4/6)
-            v12 = c if v12 is None else c*(2/13) + v12*(11/13)
-            v13 = c if v13 is None else c*(2/14) + v13*(12/14)
+            v10 = c if v10 is None else c*(2/11) + v10*(9/11)
             v20 = c if v20 is None else c*(2/21) + v20*(19/21)
-            v26 = c if v26 is None else c*(2/27) + v26*(25/27)
             v50 = c if v50 is None else c*(2/51) + v50*(49/51)
-            e5[k], e12[k], e13[k], e20[k], e26[k], e50[k] = v5, v12, v13, v20, v26, v50
-            hr = (dt.date(), dt.hour)
-            if hr != last_hr:
-                h_e20 = c if h_e20 is None else c*(2/21) + h_e20*(19/21)
-                h_e50 = c if h_e50 is None else c*(2/51) + h_e50*(49/51)
-                h_tr = 1 if h_e20 > h_e50 else (-1 if h_e20 < h_e50 else 0)
-                last_hr = hr
-            h1_up[k] = h_tr
-            if k == 0: continue
-            _, ph, pl, pc = rows[k-1][:4]
-            chg = c - pc
-            ag = ag*(13/14) + (max(0.0, chg))/14
-            al = al*(13/14) + (max(0.0, -chg))/14
-            rsi_v[k] = 100.0 - (100.0 / (1.0 + ag/al)) if al > 0 else 100.0
-            tr = max(h - l, abs(h - pc), abs(l - pc))
-            up, dn = h - ph, pl - l
-            pdm = up if (up > dn and up > 0) else 0.0
-            ndm = dn if (dn > up and dn > 0) else 0.0
-            atr = atr*(13/14) + tr/14
-            psm = psm*(13/14) + pdm/14
-            nsm = nsm*(13/14) + ndm/14
-            pdi = (100*psm/atr) if atr > 0 else 0.0
-            ndi = (100*nsm/atr) if atr > 0 else 0.0
-            dx = (100*abs(pdi-ndi)/(pdi+ndi)) if (pdi+ndi) > 0 else 0.0
-            adx = adx*(13/14) + dx/14
-            adx_v[k] = adx
-            hl2 = (h + l) / 2.0
-            for mult, fu, fd, dr, arr in [(3.0, fu1, fd1, d1, st1), (2.0, fu2, fd2, d2, st2)]:
-                bu, bd = hl2 + mult*atr, hl2 - mult*atr
-                fu = bu if (bu < fu or pc > fu or k == 1) else fu
-                fd = bd if (bd > fd or pc < fd or k == 1) else fd
-                if c > fu: dr = 1
-                elif c < fd: dr = -1
-                arr[k] = dr
-                if mult == 3.0: fu1, fd1, d1 = fu, fd, dr
-                else: fu2, fd2, d2 = fu, fd, dr
-        raw_d[name] = (lot, cost1, rows, e5, e12, e13, e20, e26, e50, adx_v, rsi_v, st1, st2, h1_up)
+            v100 = c if v100 is None else c*(2/101) + v100*(99/101)
+            e5[k], e10[k], e20[k], e50[k], e100[k] = v5, v10, v20, v50, v100
+            d = dt.date()
+            if d not in by_d: by_d[d] = [h, l, c]
+            else: by_d[d][0] = max(by_d[d][0], h); by_d[d][1] = min(by_d[d][1], l); by_d[d][2] = c
+            hc = (rows[k][3] + h + l + (rows[k][3] if k == 0 else rows[k-1][3])) / 4.0
+            ho = (rows[0][3] if k == 0 else (ha_o[k-1] + ha_c[k-1]) / 2.0)
+            ha_c[k], ha_o[k] = hc, ho
+            if k >= 14:
+                hh = max(rows[j][1] for j in range(k-13, k+1))
+                ll = min(rows[j][2] for j in range(k-13, k+1))
+                sto_v[k] = 100.0*(c - ll)/(hh - ll) if hh > ll else 50.0
+            if k >= 20:
+                tps = [(rows[j][1]+rows[j][2]+rows[j][3])/3.0 for j in range(k-19, k+1)]
+                ma = sum(tps)/20.0
+                md = sum(abs(x - ma) for x in tps)/20.0
+                cci_v[k] = (tps[-1] - ma)/(0.015 * md) if md > 0 else 0.0
+            if k > 0:
+                _, ph, pl, pc = rows[k-1][:4]
+                tr = max(h - l, abs(h - pc), abs(l - pc))
+                up, dn = h - ph, pl - l
+                pdm = up if (up > dn and up > 0) else 0.0
+                ndm = dn if (dn > up and dn > 0) else 0.0
+                atr = atr*(13/14) + tr/14
+                psm = psm*(13/14) + pdm/14
+                nsm = nsm*(13/14) + ndm/14
+                pdi = (100*psm/atr) if atr > 0 else 0.0
+                ndi = (100*nsm/atr) if atr > 0 else 0.0
+                dx = (100*abs(pdi-ndi)/(pdi+ndi)) if (pdi+ndi) > 0 else 0.0
+                adx = adx*(13/14) + dx/14
+                adx_v[k] = adx
+                sar = sar + af*(ep - sar)
+                if up_s:
+                    if l < sar: up_s, sar, ep, af = False, ep, l, 0.02
+                    elif h > ep: ep = h; af = min(0.2, af + 0.02)
+                else:
+                    if h > sar: up_s, sar, ep, af = True, ep, h, 0.02
+                    elif l < ep: ep = l; af = min(0.2, af + 0.02)
+                psar[k] = 1 if up_s else -1
+        ds = sorted(by_d.keys())
+        pivs = {}
+        for m in range(1, len(ds)):
+            ph, pl, pc = by_d[ds[m-1]]
+            pv = (ph + pl + pc) / 3.0
+            bc = (ph + pl) / 2.0
+            tc = 2*pv - bc
+            c_hi, c_lo = max(bc, tc), min(bc, tc)
+            h4 = pc + (ph - pl)*1.1/2.0
+            l4 = pc - (ph - pl)*1.1/2.0
+            pivs[ds[m]] = (c_hi, c_lo, h4, l4)
+        raw_d[name] = (lot, cost1, rows, e5, e10, e20, e50, e100, adx_v, cci_v, sto_v, ha_c, ha_o, psar, pivs)
 
-    engines = ["EMA9/21", "EMA9/20", "EMA5/13", "MACD12/26", "Quant5F", "ST(10,3)", "ST(7,2)", "Donch20", "RSI55/45"]
-    adx_opts = [0.0, 20.0, 22.0]
-    win_opts = [("2Win", lambda hm: ("09:20" <= hm <= "10:30") or ("13:30" <= hm <= "14:30")),
-                ("Morn", lambda hm: "09:20" <= hm <= "11:30"),
-                ("Full", lambda hm: "09:20" <= hm <= "14:30")]
-    day_opts = [("TWF", (1,2,4)), ("5D", (0,1,2,3,4))]
-
-    # Pre-extract all raw engine triggers per index
+    engines = ["COMBO9/21", "HA+100EMA", "200Engulf", "CPR_Brk", "Camarilla", "5/20EMA", "InsideBar", "50/200EMA", "10/50EMA", "Stoch+200", "CCI+200", "PSAR+200", "Fib50PB"]
     trig_cache = {eng: [] for eng in engines}
-    for name, (lot, cost1, rows, e5, e12, e13, e20, e26, e50, adx_v, rsi_v, st1, st2, h1_up) in raw_d.items():
+    for name, (lot, cost1, rows, e5, e10, e20, e50, e100, adx_v, cci_v, sto_v, ha_c, ha_o, psar, pivs) in raw_d.items():
         n = len(rows)
         for i in range(250, n - 1):
             dt, hi, lo, c, e9, e21, e200 = rows[i]
             hm = dt.strftime("%H:%M")
             if not ("09:20" <= hm <= "14:30"): continue
-            p9, p21, pc = rows[i-1][4], rows[i-1][5], rows[i-1][3]
+            pdt, ph, pl, pc, p9, p21, pe200 = rows[i-1]
             sigs = {}
-            if p9 <= p21 and e9 > e21 and c > e200: sigs["EMA9/21"] = "CE"
-            elif p9 >= p21 and e9 < e21 and c < e200: sigs["EMA9/21"] = "PE"
-            if p9 <= e20[i-1] and e9 > e20[i] and c > e200: sigs["EMA9/20"] = "CE"
-            elif p9 >= e20[i-1] and e9 < e20[i] and c < e200: sigs["EMA9/20"] = "PE"
-            if e5[i-1] <= e13[i-1] and e5[i] > e13[i] and c > e200: sigs["EMA5/13"] = "CE"
-            elif e5[i-1] >= e13[i-1] and e5[i] < e13[i] and c < e200: sigs["EMA5/13"] = "PE"
-            if e12[i-1] <= e26[i-1] and e12[i] > e26[i] and c > e200: sigs["MACD12/26"] = "CE"
-            elif e12[i-1] >= e26[i-1] and e12[i] < e26[i] and c < e200: sigs["MACD12/26"] = "PE"
-            if st1[i] == 1 and st1[i-1] == -1 and c > e200: sigs["ST(10,3)"] = "CE"
-            elif st1[i] == -1 and st1[i-1] == 1 and c < e200: sigs["ST(10,3)"] = "PE"
-            if st2[i] == 1 and st2[i-1] == -1 and c > e200: sigs["ST(7,2)"] = "CE"
-            elif st2[i] == -1 and st2[i-1] == 1 and c < e200: sigs["ST(7,2)"] = "PE"
-            if rsi_v[i] > 55.0 and rsi_v[i-1] <= 55.0 and c > e200: sigs["RSI55/45"] = "CE"
-            elif rsi_v[i] < 45.0 and rsi_v[i-1] >= 45.0 and c < e200: sigs["RSI55/45"] = "PE"
-            hi20 = max(rows[j][1] for j in range(i-20, i))
-            lo20 = min(rows[j][2] for j in range(i-20, i))
-            if c > hi20 and pc <= hi20 and c > e200:
-                sigs["Donch20"] = "CE"
-                if h1_up[i] == 1 and st1[i] == 1: sigs["Quant5F"] = "CE"
-            elif c < lo20 and pc >= lo20 and c < e200:
-                sigs["Donch20"] = "PE"
-                if h1_up[i] == -1 and st1[i] == -1: sigs["Quant5F"] = "PE"
-            if not sigs: continue
+            if p9 <= p21 and e9 > e21 and c > e200: sigs["COMBO9/21"] = "CE"
+            elif p9 >= p21 and e9 < e21 and c < e200: sigs["COMBO9/21"] = "PE"
+            if ha_c[i] > ha_o[i] and ha_c[i-1] <= ha_o[i-1] and c > e100[i]: sigs["HA+100EMA"] = "CE"
+            elif ha_c[i] < ha_o[i] and ha_c[i-1] >= ha_o[i-1] and c < e100[i]: sigs["HA+100EMA"] = "PE"
+            if lo <= e200 and c > e200 and c > ph and pc <= ph: sigs["200Engulf"] = "CE"
+            elif hi >= e200 and c < e200 and c < pl and pc >= pl: sigs["200Engulf"] = "PE"
             day = dt.date()
+            if day in pivs:
+                chi, clo, h4, l4 = pivs[day]
+                if c > chi and pc <= chi and c > e200: sigs["CPR_Brk"] = "CE"
+                elif c < clo and pc >= clo and c < e200: sigs["CPR_Brk"] = "PE"
+                if c > h4 and pc <= h4: sigs["Camarilla"] = "CE"
+                elif c < l4 and pc >= l4: sigs["Camarilla"] = "PE"
+            if e5[i] > e20[i] and e5[i-1] <= e20[i-1] and c > e200: sigs["5/20EMA"] = "CE"
+            elif e5[i] < e20[i] and e5[i-1] >= e20[i-1] and c < e200: sigs["5/20EMA"] = "PE"
+            if ph < rows[i-2][1] and pl > rows[i-2][2]:
+                if c > ph and c > e200: sigs["InsideBar"] = "CE"
+                elif c < pl and c < e200: sigs["InsideBar"] = "PE"
+            if e50[i] > e200 and e50[i-1] <= pe200: sigs["50/200EMA"] = "CE"
+            elif e50[i] < e200 and e50[i-1] >= pe200: sigs["50/200EMA"] = "PE"
+            if e10[i] > e50[i] and e10[i-1] <= e50[i-1] and c > e200: sigs["10/50EMA"] = "CE"
+            elif e10[i] < e50[i] and e10[i-1] >= e50[i-1] and c < e200: sigs["10/50EMA"] = "PE"
+            if sto_v[i] > 25 and sto_v[i-1] <= 25 and c > e200: sigs["Stoch+200"] = "CE"
+            elif sto_v[i] < 75 and sto_v[i-1] >= 75 and c < e200: sigs["Stoch+200"] = "PE"
+            if cci_v[i] > 100 and cci_v[i-1] <= 100 and c > e200: sigs["CCI+200"] = "CE"
+            elif cci_v[i] < -100 and cci_v[i-1] >= -100 and c < e200: sigs["CCI+200"] = "PE"
+            if psar[i] == 1 and psar[i-1] == -1 and c > e200: sigs["PSAR+200"] = "CE"
+            elif psar[i] == -1 and psar[i-1] == 1 and c < e200: sigs["PSAR+200"] = "PE"
+            sh, sl_w = max(rows[j][1] for j in range(i-15, i)), min(rows[j][2] for j in range(i-15, i))
+            mid_f = (sh + sl_w) / 2.0
+            if c > e200 and lo <= mid_f and c > mid_f and pc <= mid_f: sigs["Fib50PB"] = "CE"
+            elif c < e200 and hi >= mid_f and c < mid_f and pc >= mid_f: sigs["Fib50PB"] = "PE"
+            if not sigs: continue
             for eng, sig in sigs.items():
                 sl = min(rows[j][2] for j in range(i-5, i+1)) if sig == "CE" else max(rows[j][1] for j in range(i-5, i+1))
                 risk = abs(c - sl)
@@ -485,16 +495,17 @@ def _run_1y_live_inner():
                 pnl1 = (res_r * risk * 0.35 * lot) - ((end_j - i) * 0.15 * lot)
                 trig_cache[eng].append((dt, ex_dt, name, cost1, pnl1, adx_v[i], hm, dt.weekday(), day))
 
-    def eval_all(only_ni=False):
+    win_opts = [("2Win", lambda hm: ("09:20" <= hm <= "10:30") or ("13:30" <= hm <= "14:30")),
+                ("Morn", lambda hm: "09:20" <= hm <= "11:30"),
+                ("Full", lambda hm: "09:20" <= hm <= "14:30")]
+    def eval_all(only_ni):
         res = []
         for eng in engines:
-            evs_all = trig_cache[eng]
-            for adx_m in adx_opts:
+            for adx_m in (0.0, 22.0):
                 for w_lbl, w_fn in win_opts:
-                    for d_lbl, d_tup in day_opts:
-                        done_d = {}
-                        sel = []
-                        for dt, ex_dt, nm, cost1, pnl1, av, hm, wd, day in evs_all:
+                    for d_lbl, d_tup in (("TWF", (1,2,4)), ("5D", (0,1,2,3,4))):
+                        done_d, sel = {}, []
+                        for dt, ex_dt, nm, cost1, pnl1, av, hm, wd, day in trig_cache[eng]:
                             if only_ni and nm != "NIFTY 50": continue
                             if av < adx_m or wd not in d_tup or not w_fn(hm): continue
                             if (nm, day) in done_d: continue
@@ -520,18 +531,14 @@ def _run_1y_live_inner():
                         for _, _, ap in act:
                             bal += ap; low = min(low, bal)
                             if bal < 15000.0: top = 15000.0 - bal; bal += top; add += top
-                        net_p = bal - (15000.0 + add)
-                        wr = (wins * 100 / tk) if tk else 0
-                        res.append((net_p, wr, tk, low, add, f"{eng} | ADX>={int(adx_m)} | {w_lbl} | {d_lbl}"))
+                        res.append((bal - (15000.0 + add), (wins*100/tk) if tk else 0, tk, low, f"{eng} | ADX>={int(adx_m)} | {w_lbl} | {d_lbl}"))
         res.sort(reverse=True)
         return res[:8]
 
-    top_ni = eval_all(True)
-    top_3 = eval_all(False)
-    out = ["<b>162-STRATEGY 1Y RESEARCH (₹15K | 1L/20k)</b>", "\n<b>TOP 8: ONLY NIFTY 50</b>"]
-    for idx, (np, wr, tk, lo, ad, lbl) in enumerate(top_ni, 1):
-        out.append(f"{idx}) {lbl}\n   T:{tk} Win:{wr:.0f}% Low:₹{lo:,.0f} <b>₹{np:+,.0f}</b>")
+    out = ["<b>156 YOUTUBE STRATEGIES (1Y | ₹15K | 1L/20k)</b>", "\n<b>TOP 8: ONLY NIFTY 50</b>"]
+    for i, (np, wr, tk, lo, lbl) in enumerate(eval_all(True), 1):
+        out.append(f"{i}) {lbl}\n   T:{tk} Win:{wr:.0f}% Low:₹{lo:,.0f} <b>₹{np:+,.0f}</b>")
     out.append("\n<b>TOP 8: ALL 3 (BA+FI+NI)</b>")
-    for idx, (np, wr, tk, lo, ad, lbl) in enumerate(top_3, 1):
-        out.append(f"{idx}) {lbl}\n   T:{tk} Win:{wr:.0f}% Low:₹{lo:,.0f} <b>₹{np:+,.0f}</b>")
+    for i, (np, wr, tk, lo, lbl) in enumerate(eval_all(False), 1):
+        out.append(f"{i}) {lbl}\n   T:{tk} Win:{wr:.0f}% Low:₹{lo:,.0f} <b>₹{np:+,.0f}</b>")
     return "\n".join(out)
