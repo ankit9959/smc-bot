@@ -371,33 +371,29 @@ def _run_1y_live_inner():
         time.sleep(1.0)
         rows = fetch_1y_5m(name)
         n = len(rows)
-        e5, e10, e20, e50, e100, adx_v, cci_v, sto_v, ha_c, ha_o, psar = [0.0]*n, [0.0]*n, [0.0]*n, [0.0]*n, [0.0]*n, [0.0]*n, [0.0]*n, [50.0]*n, [0.0]*n, [0.0]*n, [1]*n
-        v5 = v10 = v20 = v50 = v100 = None
+        e8, e10, e13, e34, e50, adx_v, pdi_v, ndi_v, wr_v, kc_hi, kc_lo, tenk, kij, mean_d = [0.0]*n, [0.0]*n, [0.0]*n, [0.0]*n, [0.0]*n, [0.0]*n, [0.0]*n, [0.0]*n, [-50.0]*n, [0.0]*n, [0.0]*n, [0.0]*n, [0.0]*n, [0.0]*n
+        v8 = v10 = v13 = v34 = v50 = v20 = None
         atr = psm = nsm = adx = 0.0
-        by_d = {}
-        sar, ep, af, up_s = rows[0][2], rows[0][1], 0.02, True
+        cur_d, d_sum, d_cnt = None, 0.0, 0
         for k, (dt, h, l, c, e9, e21, e200) in enumerate(rows):
-            v5 = c if v5 is None else c*(2/6) + v5*(4/6)
+            v8 = c if v8 is None else c*(2/9) + v8*(7/9)
             v10 = c if v10 is None else c*(2/11) + v10*(9/11)
+            v13 = c if v13 is None else c*(2/14) + v13*(12/14)
             v20 = c if v20 is None else c*(2/21) + v20*(19/21)
+            v34 = c if v34 is None else c*(2/35) + v34*(33/35)
             v50 = c if v50 is None else c*(2/51) + v50*(49/51)
-            v100 = c if v100 is None else c*(2/101) + v100*(99/101)
-            e5[k], e10[k], e20[k], e50[k], e100[k] = v5, v10, v20, v50, v100
-            d = dt.date()
-            if d not in by_d: by_d[d] = [h, l, c]
-            else: by_d[d][0] = max(by_d[d][0], h); by_d[d][1] = min(by_d[d][1], l); by_d[d][2] = c
-            hc = (rows[k][3] + h + l + (rows[k][3] if k == 0 else rows[k-1][3])) / 4.0
-            ho = (rows[0][3] if k == 0 else (ha_o[k-1] + ha_c[k-1]) / 2.0)
-            ha_c[k], ha_o[k] = hc, ho
+            e8[k], e10[k], e13[k], e34[k], e50[k] = v8, v10, v13, v34, v50
+            if dt.date() != cur_d:
+                cur_d, d_sum, d_cnt = dt.date(), 0.0, 0
+            d_sum += (h + l + c) / 3.0; d_cnt += 1
+            mean_d[k] = d_sum / d_cnt
             if k >= 14:
                 hh = max(rows[j][1] for j in range(k-13, k+1))
                 ll = min(rows[j][2] for j in range(k-13, k+1))
-                sto_v[k] = 100.0*(c - ll)/(hh - ll) if hh > ll else 50.0
-            if k >= 20:
-                tps = [(rows[j][1]+rows[j][2]+rows[j][3])/3.0 for j in range(k-19, k+1)]
-                ma = sum(tps)/20.0
-                md = sum(abs(x - ma) for x in tps)/20.0
-                cci_v[k] = (tps[-1] - ma)/(0.015 * md) if md > 0 else 0.0
+                wr_v[k] = -100.0*(hh - c)/(hh - ll) if hh > ll else -50.0
+            if k >= 26:
+                tenk[k] = (max(rows[j][1] for j in range(k-8, k+1)) + min(rows[j][2] for j in range(k-8, k+1))) / 2.0
+                kij[k] = (max(rows[j][1] for j in range(k-25, k+1)) + min(rows[j][2] for j in range(k-25, k+1))) / 2.0
             if k > 0:
                 _, ph, pl, pc = rows[k-1][:4]
                 tr = max(h - l, abs(h - pc), abs(l - pc))
@@ -411,70 +407,54 @@ def _run_1y_live_inner():
                 ndi = (100*nsm/atr) if atr > 0 else 0.0
                 dx = (100*abs(pdi-ndi)/(pdi+ndi)) if (pdi+ndi) > 0 else 0.0
                 adx = adx*(13/14) + dx/14
-                adx_v[k] = adx
-                sar = sar + af*(ep - sar)
-                if up_s:
-                    if l < sar: up_s, sar, ep, af = False, ep, l, 0.02
-                    elif h > ep: ep = h; af = min(0.2, af + 0.02)
-                else:
-                    if h > sar: up_s, sar, ep, af = True, ep, h, 0.02
-                    elif l < ep: ep = l; af = min(0.2, af + 0.02)
-                psar[k] = 1 if up_s else -1
-        ds = sorted(by_d.keys())
-        pivs = {}
-        for m in range(1, len(ds)):
-            ph, pl, pc = by_d[ds[m-1]]
-            pv = (ph + pl + pc) / 3.0
-            bc = (ph + pl) / 2.0
-            tc = 2*pv - bc
-            c_hi, c_lo = max(bc, tc), min(bc, tc)
-            h4 = pc + (ph - pl)*1.1/2.0
-            l4 = pc - (ph - pl)*1.1/2.0
-            pivs[ds[m]] = (c_hi, c_lo, h4, l4)
-        raw_d[name] = (lot, cost1, rows, e5, e10, e20, e50, e100, adx_v, cci_v, sto_v, ha_c, ha_o, psar, pivs)
+                adx_v[k], pdi_v[k], ndi_v[k] = adx, pdi, ndi
+                kc_hi[k], kc_lo[k] = v20 + 1.5*atr, v20 - 1.5*atr
+        raw_d[name] = (lot, cost1, rows, e8, e10, e13, e34, e50, adx_v, pdi_v, ndi_v, wr_v, kc_hi, kc_lo, tenk, kij, mean_d)
 
-    engines = ["COMBO9/21", "HA+100EMA", "200Engulf", "CPR_Brk", "Camarilla", "5/20EMA", "InsideBar", "50/200EMA", "10/50EMA", "Stoch+200", "CCI+200", "PSAR+200", "Fib50PB"]
+    engines = ["COMBO9/21", "10/50EMA", "8/34Fib", "13/34Fib", "Ichimoku", "Keltner", "Will%R", "DMI+Mean", "Mean200", "9:15Brk", "2:20Setup", "PinBar21", "3Candle"]
     trig_cache = {eng: [] for eng in engines}
-    for name, (lot, cost1, rows, e5, e10, e20, e50, e100, adx_v, cci_v, sto_v, ha_c, ha_o, psar, pivs) in raw_d.items():
+    for name, (lot, cost1, rows, e8, e10, e13, e34, e50, adx_v, pdi_v, ndi_v, wr_v, kc_hi, kc_lo, tenk, kij, mean_d) in raw_d.items():
         n = len(rows)
+        first_hl, b220 = {}, {}
         for i in range(250, n - 1):
             dt, hi, lo, c, e9, e21, e200 = rows[i]
-            hm = dt.strftime("%H:%M")
+            day, hm = dt.date(), dt.strftime("%H:%M")
+            if hm == "09:15": first_hl[day] = (hi, lo)
+            if hm == "14:15": b220[day] = (hi, lo)
             if not ("09:20" <= hm <= "14:30"): continue
             pdt, ph, pl, pc, p9, p21, pe200 = rows[i-1]
             sigs = {}
             if p9 <= p21 and e9 > e21 and c > e200: sigs["COMBO9/21"] = "CE"
             elif p9 >= p21 and e9 < e21 and c < e200: sigs["COMBO9/21"] = "PE"
-            if ha_c[i] > ha_o[i] and ha_c[i-1] <= ha_o[i-1] and c > e100[i]: sigs["HA+100EMA"] = "CE"
-            elif ha_c[i] < ha_o[i] and ha_c[i-1] >= ha_o[i-1] and c < e100[i]: sigs["HA+100EMA"] = "PE"
-            if lo <= e200 and c > e200 and c > ph and pc <= ph: sigs["200Engulf"] = "CE"
-            elif hi >= e200 and c < e200 and c < pl and pc >= pl: sigs["200Engulf"] = "PE"
-            day = dt.date()
-            if day in pivs:
-                chi, clo, h4, l4 = pivs[day]
-                if c > chi and pc <= chi and c > e200: sigs["CPR_Brk"] = "CE"
-                elif c < clo and pc >= clo and c < e200: sigs["CPR_Brk"] = "PE"
-                if c > h4 and pc <= h4: sigs["Camarilla"] = "CE"
-                elif c < l4 and pc >= l4: sigs["Camarilla"] = "PE"
-            if e5[i] > e20[i] and e5[i-1] <= e20[i-1] and c > e200: sigs["5/20EMA"] = "CE"
-            elif e5[i] < e20[i] and e5[i-1] >= e20[i-1] and c < e200: sigs["5/20EMA"] = "PE"
-            if ph < rows[i-2][1] and pl > rows[i-2][2]:
-                if c > ph and c > e200: sigs["InsideBar"] = "CE"
-                elif c < pl and c < e200: sigs["InsideBar"] = "PE"
-            if e50[i] > e200 and e50[i-1] <= pe200: sigs["50/200EMA"] = "CE"
-            elif e50[i] < e200 and e50[i-1] >= pe200: sigs["50/200EMA"] = "PE"
             if e10[i] > e50[i] and e10[i-1] <= e50[i-1] and c > e200: sigs["10/50EMA"] = "CE"
             elif e10[i] < e50[i] and e10[i-1] >= e50[i-1] and c < e200: sigs["10/50EMA"] = "PE"
-            if sto_v[i] > 25 and sto_v[i-1] <= 25 and c > e200: sigs["Stoch+200"] = "CE"
-            elif sto_v[i] < 75 and sto_v[i-1] >= 75 and c < e200: sigs["Stoch+200"] = "PE"
-            if cci_v[i] > 100 and cci_v[i-1] <= 100 and c > e200: sigs["CCI+200"] = "CE"
-            elif cci_v[i] < -100 and cci_v[i-1] >= -100 and c < e200: sigs["CCI+200"] = "PE"
-            if psar[i] == 1 and psar[i-1] == -1 and c > e200: sigs["PSAR+200"] = "CE"
-            elif psar[i] == -1 and psar[i-1] == 1 and c < e200: sigs["PSAR+200"] = "PE"
-            sh, sl_w = max(rows[j][1] for j in range(i-15, i)), min(rows[j][2] for j in range(i-15, i))
-            mid_f = (sh + sl_w) / 2.0
-            if c > e200 and lo <= mid_f and c > mid_f and pc <= mid_f: sigs["Fib50PB"] = "CE"
-            elif c < e200 and hi >= mid_f and c < mid_f and pc >= mid_f: sigs["Fib50PB"] = "PE"
+            if e8[i] > e34[i] and e8[i-1] <= e34[i-1] and c > e200: sigs["8/34Fib"] = "CE"
+            elif e8[i] < e34[i] and e8[i-1] >= e34[i-1] and c < e200: sigs["8/34Fib"] = "PE"
+            if e13[i] > e34[i] and e13[i-1] <= e34[i-1] and c > e200: sigs["13/34Fib"] = "CE"
+            elif e13[i] < e34[i] and e13[i-1] >= e34[i-1] and c < e200: sigs["13/34Fib"] = "PE"
+            if tenk[i] > kij[i] and tenk[i-1] <= kij[i-1] and c > e200: sigs["Ichimoku"] = "CE"
+            elif tenk[i] < kij[i] and tenk[i-1] >= kij[i-1] and c < e200: sigs["Ichimoku"] = "PE"
+            if c > kc_hi[i] and pc <= kc_hi[i-1] and c > e200: sigs["Keltner"] = "CE"
+            elif c < kc_lo[i] and pc >= kc_lo[i-1] and c < e200: sigs["Keltner"] = "PE"
+            if wr_v[i] > -80 and wr_v[i-1] <= -80 and c > e200: sigs["Will%R"] = "CE"
+            elif wr_v[i] < -20 and wr_v[i-1] >= -20 and c < e200: sigs["Will%R"] = "PE"
+            if pdi_v[i] > ndi_v[i] and pdi_v[i-1] <= ndi_v[i-1] and c > mean_d[i]: sigs["DMI+Mean"] = "CE"
+            elif ndi_v[i] > pdi_v[i] and ndi_v[i-1] <= pdi_v[i-1] and c < mean_d[i]: sigs["DMI+Mean"] = "PE"
+            if c > mean_d[i] and pc <= mean_d[i-1] and c > e200: sigs["Mean200"] = "CE"
+            elif c < mean_d[i] and pc >= mean_d[i-1] and c < e200: sigs["Mean200"] = "PE"
+            if day in first_hl:
+                fh, fl = first_hl[day]
+                if c > fh and pc <= fh and c > e200: sigs["9:15Brk"] = "CE"
+                elif c < fl and pc >= fl and c < e200: sigs["9:15Brk"] = "PE"
+            if day in b220 and hm >= "14:20":
+                bh, bl = b220[day]
+                if c > bh and c > e200: sigs["2:20Setup"] = "CE"
+                elif c < bl and c < e200: sigs["2:20Setup"] = "PE"
+            rng_c = max(1e-6, hi - lo)
+            if c > e200 and lo <= e21 and c > e9 and (min(rows[i][3], rows[i-1][3]) - lo)/rng_c > 0.5: sigs["PinBar21"] = "CE"
+            elif c < e200 and hi >= e21 and c < e9 and (hi - max(rows[i][3], rows[i-1][3]))/rng_c > 0.5: sigs["PinBar21"] = "PE"
+            if c > pc > rows[i-2][3] > rows[i-3][3] and c > e200: sigs["3Candle"] = "CE"
+            elif c < pc < rows[i-2][3] < rows[i-3][3] and c < e200: sigs["3Candle"] = "PE"
             if not sigs: continue
             for eng, sig in sigs.items():
                 sl = min(rows[j][2] for j in range(i-5, i+1)) if sig == "CE" else max(rows[j][1] for j in range(i-5, i+1))
@@ -535,7 +515,7 @@ def _run_1y_live_inner():
         res.sort(reverse=True)
         return res[:8]
 
-    out = ["<b>156 YOUTUBE STRATEGIES (1Y | ₹15K | 1L/20k)</b>", "\n<b>TOP 8: ONLY NIFTY 50</b>"]
+    out = ["<b>156 MORE YT STRATEGIES (Total 312+!)</b>", "\n<b>TOP 8: ONLY NIFTY 50</b>"]
     for i, (np, wr, tk, lo, lbl) in enumerate(eval_all(True), 1):
         out.append(f"{i}) {lbl}\n   T:{tk} Win:{wr:.0f}% Low:₹{lo:,.0f} <b>₹{np:+,.0f}</b>")
     out.append("\n<b>TOP 8: ALL 3 (BA+FI+NI)</b>")
