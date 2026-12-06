@@ -81,7 +81,7 @@ def _load_scrips():
     today = datetime.now(IST).date()
     if _scrip["date"] == today and _scrip["rows"]: return _scrip["rows"]
     raw = requests.get(SCRIP_URL, timeout=25).json()
-    _scrip["rows"] = [x for x in raw if x.get("exch_seg") == "NFO" and x.get("instrumenttype") == "OPTIDX" and x.get("name") in ("NIFTY", "BANKNIFTY", "FINNIFTY")]
+    _scrip["rows"] = [x for x in raw if x.get("exch_seg") in ("NFO", "BFO") and x.get("instrumenttype") == "OPTIDX" and x.get("name") in ("NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX")]
     _scrip["date"] = today
     return _scrip["rows"]
 
@@ -106,7 +106,7 @@ def get_ltp(sym, tok):
     jwt, _ = ensure_login()
     if not jwt: return None
     try:
-        r = requests.post(LTP_URL, headers=_hdr(ak, jwt), json={"exchange": "NFO", "tradingsymbol": sym, "symboltoken": str(tok)}, proxies=px, timeout=10).json()
+        r = requests.post(LTP_URL, headers=_hdr(ak, jwt), json={"exchange": ("BFO" if sym.startswith("SENSEX") else "NFO"), "tradingsymbol": sym, "symboltoken": str(tok)}, proxies=px, timeout=10).json()
         return float(r["data"]["ltp"]) if r.get("status") else None
     except Exception: return None
 
@@ -121,7 +121,7 @@ def place_order(sym, tok, qty, side):
     px_lim = round((ltp * 1.03 if side == "BUY" else max(0.05, ltp * 0.97)) * 20) / 20
     payload = {
         "variety": "NORMAL", "tradingsymbol": sym, "symboltoken": str(tok),
-        "transactiontype": side, "exchange": "NFO", "ordertype": "LIMIT",
+        "transactiontype": side, "exchange": ("BFO" if sym.startswith("SENSEX") else "NFO"), "ordertype": "LIMIT",
         "producttype": "CARRYFORWARD", "duration": "DAY", "price": f"{px_lim:.2f}",
         "squareoff": "0", "stoploss": "0", "quantity": str(qty),
     }
@@ -170,7 +170,7 @@ def find_option_by_price(idx_name, atm, step, opt_type, min_p, max_p):
     jwt, _ = ensure_login()
     if jwt and cands:
         try:
-            q = requests.post(f"{BASE}/rest/secure/angelbroking/market/v1/quote/", headers=_hdr(ak, jwt), json={"mode": "FULL", "exchangeTokens": {"NFO": [c[2] for c in cands]}}, proxies=px, timeout=12).json()
+            q = requests.post(f"{BASE}/rest/secure/angelbroking/market/v1/quote/", headers=_hdr(ak, jwt), json={"mode": "FULL", "exchangeTokens": {("BFO" if nm == "SENSEX" else "NFO"): [c[2] for c in cands]}}, proxies=px, timeout=12).json()
             qmap = {str(d.get("symbolToken")): (float(d.get("ltp") or 0), float(d.get("tradeVolume") or 0)) for d in ((q.get("data") or {}).get("fetched") or [])}
             if qmap:
                 in_rng = []
@@ -194,7 +194,7 @@ def find_option_by_price(idx_name, atm, step, opt_type, min_p, max_p):
     return None, None, None, None
 
 CANDLE_URL = f"{BASE}/rest/secure/angelbroking/historical/v1/getCandleData"
-IDX_TOKS = {"BANKNIFTY": "99926009", "FINNIFTY": "99926037", "NIFTY 50": "99926000"}
+IDX_TOKS = {"BANKNIFTY": "99926009", "FINNIFTY": "99926037", "NIFTY 50": "99926000", "SENSEX": "99919000"}
 
 def get_5m_candles(idx_name):
     tok = IDX_TOKS.get(idx_name)
@@ -204,7 +204,7 @@ def get_5m_candles(idx_name):
     if not jwt: return None
     now = datetime.now(IST)
     payload = {
-        "exchange": "NSE", "symboltoken": tok, "interval": "FIVE_MINUTE",
+        "exchange": ("BSE" if idx_name == "SENSEX" else "NSE"), "symboltoken": tok, "interval": "FIVE_MINUTE",
         "fromdate": (now - timedelta(days=25)).strftime("%Y-%m-%d 09:15"),
         "todate": now.strftime("%Y-%m-%d %H:%M"),
     }

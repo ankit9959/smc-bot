@@ -9,6 +9,7 @@ INDICES = [
     ("BANKNIFTY", "%5ENSEBANK", 30, 100, (200, 333)),
     ("FINNIFTY", "NIFTY_FIN_SERVICE.NS", 60, 50, (100, 166)),
     ("NIFTY 50", "%5ENSEI", 65, 50, (90, 153)),
+    ("SENSEX", "%5EBSESN", 20, 100, (200, 400)),
 ]
 
 _last_candle_ts = {}
@@ -148,7 +149,7 @@ def _health_report():
     lines.append("3. Candles: " + " | ".join(c_ok))
     lines.append("4. Strikes: " + " | ".join(s_ok))
     m = "ON 🟢" if angel_api._auto_trade else "OFF 🔴"
-    lines.append(f"5. Auto: {m} | Cap: ₹{_cap:,.0f} | Today: {_daily_count}/3")
+    lines.append(f"5. Auto: {m} | Cap: ₹{_cap:,.0f} | Today: {_daily_count}/4")
     act = ", ".join(f"{k}(SL:{v['sl']:.1f})" for k, v in _active_india.items()) or "None"
     lines.append(f"6. Active Trades: {act}")
     lines.append(f"7. Last Error: {_last_err}")
@@ -204,7 +205,7 @@ def _check_active_trades(name, live_price, now):
 def scan_india_5m_ema():
     global _daily_date, _daily_count
     now = datetime.now(IST)
-    if now.weekday() not in (1, 2, 4): return
+    if now.weekday() not in (0, 1, 2, 3, 4): return
     today = now.date()
     if _daily_date != today:
         _daily_date = today; _daily_count = 0; _active_india.clear(); _done_today.clear()
@@ -214,19 +215,19 @@ def scan_india_5m_ema():
     if time.time() - _last_hb >= 900:
         _last_hb = time.time()
         act = ", ".join(f"{k}(SL:{v['sl']:.1f})" for k, v in _active_india.items()) or "Scanning"
-        send_india_telegram(f"📡 <b>15m LIVE SCAN OK ({now.strftime('%H:%M')} IST)</b>\nTrades: {_daily_count}/3 | Status: {act} | Err: {_last_err}")
+        send_india_telegram(f"📡 <b>15m LIVE SCAN OK ({now.strftime('%H:%M')} IST)</b>\nTrades: {_daily_count}/4 | Status: {act} | Err: {_last_err}")
     for name, sym, lot, step, pr in INDICES:
         try:
             cd, _ = _get_candles(name, sym)
             if not cd or len(cd) < 210: continue
             _check_active_trades(name, cd[-1]["c"], now)
             in_win = (9*60+20 <= mins < 10*60+30) or (13*60+30 <= mins < 14*60+30)
-            if name in _active_india or name in _done_today or _daily_count >= 3 or not in_win: continue
+            if name in _active_india or name in _done_today or _daily_count >= 4 or not in_win: continue
             cd = cd[:-1]; cl = [x["c"] for x in cd]
-            e9, e21, e200 = _ema(cl, 9), _ema(cl, 21), _ema(cl, 200)
+            e9, e21, e200 = _ema(cl, 10), _ema(cl, 50), _ema(cl, 200)
             i = len(cd) - 1
             if _last_candle_ts.get(name) == cd[i]["t"]: continue
-            if _adx(cd) < 22.0: continue
+            if _adx(cd) < 18.0: continue
             opt_type = None
             if e9[i] > e21[i] and e9[i-1] <= e21[i-1] and cl[i] > e200[i]:
                 opt_type = "CE"; sl = min(x["l"] for x in cd[i-5:i+1])
@@ -255,20 +256,20 @@ def scan_india_5m_ema():
                 if not opt_sym: _alert_err(f"STRIKE_{name}", f"No contract found near {atm}")
                 if opt_sym and opt_tok:
                     ok, res = angel_api.place_order(opt_sym, opt_tok, qty, "BUY")
-                    if not ok and angel_api._auto_trade: _alert_err(f"BUY_{name}", res)
+                    if not ok and angel_api._auto_trade: _alert_err(f"BUY_{name}", res); _done_today.add(name); continue
                     ord_msg = f"BUY ID {res}" if ok else res
                 _daily_count += 1; _done_today.add(name)
                 be = entry + risk if opt_type == "CE" else entry - risk
                 _active_india[name] = {"type": opt_type, "entry": entry, "risk": risk, "sl": sl, "step": 0, "lots": lots, "lot": lot_use, "entry_ts": time.time(), "opt_sym": opt_sym, "opt_tok": opt_tok}
                 ltp_s = f"₹{opt_ltp:.2f}" if opt_ltp else "N/A"
-                send_india_telegram(f"<b>INDIA 5M EMA ({_daily_count}/3): {name} {opt_type}</b>\nContract: {opt_sym or atm} | LTP: {ltp_s}\nLots: {lots} ({qty} Qty) | Bal: ₹{bal:,.0f}\nSpot: {entry:.2f} | SL: {sl:.2f} | BE: {be:.2f}\nOrder: {ord_msg}")
+                send_india_telegram(f"<b>INDIA 5M EMA ({_daily_count}/4): {name} {opt_type}</b>\nContract: {opt_sym or atm} | LTP: {ltp_s}\nLots: {lots} ({qty} Qty) | Bal: ₹{bal:,.0f}\nSpot: {entry:.2f} | SL: {sl:.2f} | BE: {be:.2f}\nOrder: {ord_msg}")
         except Exception as e:
             print(f"India scan err {name}:", e); _alert_err(f"SCAN_{name}", str(e))
 
 def run_india_loop():
     _poll_tg_cmds()
     ang_msg = angel_api.test_angel_login()
-    send_india_telegram(f"<b>INDIA 5M EMA BOT ONLINE (PRO)</b>\n{ang_msg}\nDays: Tue / Wed / Fri | 09:20-10:30 & 13:30-14:30 | COMBO ADX>=22")
+    send_india_telegram(f"<b>INDIA 5M EMA BOT ONLINE (PRO)</b>\n{ang_msg}\nDays: Mon-Fri | 09:20-10:30 & 13:30-14:30 | EMA 10/50 ADX>=18 | 50k+ Vol")
     while True:
         try:
             _poll_tg_cmds()
