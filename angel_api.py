@@ -454,7 +454,7 @@ def _run_1y_live_inner():
             evs.append((dt, ex_dt, name, cost1, pnl1))
     evs.sort(key=lambda x: (x[0], x[2]))
 
-    def sim(allowed, min_day_bf=1):
+    def sim(allowed, min_day_bf, step_cap, comp):
         bal, add, low, tk, wins, act, by_m = 15000.0, 0.0, 15000.0, 0, 0, [], {}
         for ed, xd, nm, cost1, pnl1 in evs:
             if nm not in allowed: continue
@@ -469,7 +469,7 @@ def _run_1y_live_inner():
             ym = ed.strftime("%Y-%m"); by_m.setdefault(ym, 0.0)
             free = bal - sum(x[1] for x in act)
             if free < cost1: continue
-            lots = min(max(1, int(bal // 20000.0)), int(free // cost1))
+            lots = min(max(1, int(bal // step_cap)), int(free // cost1)) if comp else 1
             net = (pnl1 * lots) - (55.0 + 10.0 * (lots - 1))
             tk += 1
             if net > 0: wins += 1
@@ -480,18 +480,19 @@ def _run_1y_live_inner():
         pm = sum(1 for v in by_m.values() if v > 0)
         nm_c = sum(1 for v in by_m.values() if v <= 0)
         wr = (wins * 100 / tk) if tk else 0
-        return f"T:{tk} Win:{wr:.0f}% {pm}W/{nm_c}L Low:₹{low:,.0f} <b>Net:₹{bal-(15000+add):+,.0f}</b>"
+        return tk, wr, pm, nm_c, add, low, bal, bal - (15000.0 + add)
 
-    out = ["<b>1Y EMA 10/50 (ADX>=18, 5D) ALL INDICES</b>"]
+    out = ["<b>1Y EMA 10/50 COMPOUNDING (₹15K Start)</b>"]
     for lbl, alw, md in [
-        ("Only NIFTY 50", {"NIFTY 50"}, 1),
-        ("Only BANKNIFTY", {"BANKNIFTY"}, 1),
-        ("Only FINNIFTY", {"FINNIFTY"}, 1),
-        ("Only SENSEX", {"SENSEX"}, 1),
-        ("NI + SENSEX (Both Weekly)", {"NIFTY 50", "SENSEX"}, 1),
-        ("NI All + BA/FI 18+ (Real)", {"BANKNIFTY", "FINNIFTY", "NIFTY 50"}, 18),
-        ("All 3 (BA+FI+NI Ideal)", {"BANKNIFTY", "FINNIFTY", "NIFTY 50"}, 1),
-        ("All 4 (BA+FI+NI+SX)", {"BANKNIFTY", "FINNIFTY", "NIFTY 50", "SENSEX"}, 1),
+        ("1) NI + SENSEX (Weekly Only)", {"NIFTY 50", "SENSEX"}, 1),
+        ("2) NI+SX All + BA/FI 18+", {"BANKNIFTY", "FINNIFTY", "NIFTY 50", "SENSEX"}, 18),
+        ("3) NI All + BA/FI 18+", {"BANKNIFTY", "FINNIFTY", "NIFTY 50"}, 18),
+        ("4) Only NIFTY 50", {"NIFTY 50"}, 1),
     ]:
-        out.append(f"\n<b>{lbl}</b>\n{sim(alw, md)}")
+        t1, w1, _, _, a1, l1, f1, n1 = sim(alw, md, 20000.0, False)
+        lines_b = [f"\n<b>{lbl} (T:{t1}, Win:{w1:.0f}%)</b>", f"1L Fixed: Low:₹{l1:,.0f} | <b>Net:₹{n1:+,.0f}</b>"]
+        for sc_lbl, sc_v in [("25k/L", 25000.0), ("20k/L", 20000.0), ("15k/L", 15000.0)]:
+            _, _, pm, nm_c, add, lo, fn, np = sim(alw, md, sc_v, True)
+            lines_b.append(f"{sc_lbl}: {pm}W/{nm_c}L Add:₹{add:,.0f} Low:₹{lo:,.0f} Final:₹{fn:,.0f} <b>₹{np:+,.0f}</b>")
+        out.append("\n".join(lines_b))
     return "\n".join(out)
