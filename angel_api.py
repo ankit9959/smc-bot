@@ -67,7 +67,7 @@ def get_balance():
             if not jwt: return None
             r = requests.get(RMS_URL, headers=_hdr(ak, jwt), proxies=px, timeout=15).json()
         d = r.get("data", {})
-        return float(d.get("availablecash") or d.get("net") or 0)
+        return max(float(d.get("availablecash") or 0), float(d.get("net") or 0) - float(d.get("collateral") or 0))
     except Exception: return None
 
 def test_angel_login():
