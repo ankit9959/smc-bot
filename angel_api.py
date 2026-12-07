@@ -208,13 +208,17 @@ def get_5m_candles(idx_name):
         "fromdate": (now - timedelta(days=25)).strftime("%Y-%m-%d 09:15"),
         "todate": now.strftime("%Y-%m-%d %H:%M"),
     }
-    try:
-        r = requests.post(CANDLE_URL, headers=_hdr(ak, jwt), json=payload, proxies=px, timeout=12).json()
-        rows = r.get("data") or []
-        if len(rows) < 210: return None
-        return [{"t": int(datetime.fromisoformat(x[0]).timestamp()), "h": float(x[2]), "l": float(x[3]), "c": float(x[4])} for x in rows]
-    except Exception:
-        return None
+    for _ in range(3):
+        try:
+            time.sleep(0.4)
+            r = requests.post(CANDLE_URL, headers=_hdr(ak, jwt), json=payload, proxies=px, timeout=12).json()
+            rows = r.get("data") or []
+            if len(rows) >= 210:
+                return [{"t": int(datetime.fromisoformat(x[0]).timestamp()), "h": float(x[2]), "l": float(x[3]), "c": float(x[4])} for x in rows]
+        except Exception:
+            pass
+        time.sleep(0.8)
+    return None
 
 def fetch_1y_5m(idx_name):
     tok = IDX_TOKS.get(idx_name)
