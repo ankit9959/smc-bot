@@ -249,7 +249,7 @@ def scan_india_5m_ema():
                 lots = min(max(1, int(bal // 20000)), int(bal // cost1)) if bal >= cost1 else 0
                 if lots <= 0:
                     _done_today.add(name)
-                    send_india_telegram(f"<b>SKIPPED {name}:</b> Bal ₹{bal:,.0f} < 1 Lot ₹{cost1:,.0f}")
+                    send_india_telegram(f"<b>SKIPPED {name}:</b> Bal ₹{bal:,.0f} under 1 Lot ₹{cost1:,.0f}")
                     continue
                 qty = lots * lot_use
                 ord_msg = "No Contract"
