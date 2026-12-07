@@ -170,6 +170,7 @@ def find_option_by_price(idx_name, atm, step, opt_type, min_p, max_p):
     jwt, _ = ensure_login()
     if jwt and cands:
         try:
+            time.sleep(1.05)
             q = requests.post(f"{BASE}/rest/secure/angelbroking/market/v1/quote/", headers=_hdr(ak, jwt), json={"mode": "FULL", "exchangeTokens": {("BFO" if nm == "SENSEX" else "NFO"): [c[2] for c in cands]}}, proxies=px, timeout=12).json()
             qmap = {str(d.get("symbolToken")): (float(d.get("ltp") or 0), float(d.get("tradeVolume") or 0)) for d in ((q.get("data") or {}).get("fetched") or [])}
             if qmap:
@@ -184,6 +185,7 @@ def find_option_by_price(idx_name, atm, step, opt_type, min_p, max_p):
                     return sym, tok, lot, ltp
                 return None, None, None, None
         except Exception: pass
+    return None, None, None, None
 
     for k in range(0, 11):
         st = atm + k * step if opt_type == "CE" else atm - k * step
