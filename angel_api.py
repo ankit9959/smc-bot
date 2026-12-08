@@ -403,8 +403,8 @@ def _run_1y_live_inner():
             out.append((dt, h, l, c, e9, e21, e200))
         return out
 
-    idxs = [("BANKNIFTY", 30, 8250.0), ("FINNIFTY", 60, 8250.0), ("NIFTY 50", 65, 8125.0), ("SENSEX", 20, 8000.0)]
-    evs = []
+    idxs = [("BANKNIFTY", 30, 8250.0), ("FINNIFTY", 60, 8250.0), ("NIFTY 50", 65, 8125.0), ("SENSEX", 20, 6000.0)]
+    cached = []
     for name, lot, cost1 in idxs:
         time.sleep(1.0)
         rows = fetch_bse_sx() if name == "SENSEX" else fetch_1y_5m(name)
@@ -430,37 +430,43 @@ def _run_1y_live_inner():
             dx = (100*abs(pdi-ndi)/(pdi+ndi)) if (pdi+ndi) > 0 else 0.0
             adx = adx*(13/14) + dx/14
             adx_v[k] = adx
-        done = set()
-        for i in range(250, n - 1):
-            dt, hi, lo, c, e9, e21, e200 = rows[i]
-            day = dt.date()
-            if day in done: continue
-            hm = dt.strftime("%H:%M")
-            if not (("09:20" <= hm <= "10:30") or ("13:30" <= hm <= "14:30")): continue
-            if adx_v[i] < 18.0: continue
-            sig = "CE" if (e10[i] > e50[i] and e10[i-1] <= e50[i-1] and c > e200) else ("PE" if (e10[i] < e50[i] and e10[i-1] >= e50[i-1] and c < e200) else None)
-            if not sig: continue
-            sl = min(rows[j][2] for j in range(i-5, i+1)) if sig == "CE" else max(rows[j][1] for j in range(i-5, i+1))
-            risk = abs(c - sl)
-            if risk <= 0 or risk / c < 0.0005 or risk / c > 0.01: continue
-            sl_r, res_r, ex_dt, end_j = -1.0, 0.0, dt, i
-            for j in range(i+1, n):
-                dtj, hj, lj, cj = rows[j][:4]
-                if dtj.date() != day: break
-                end_j, ex_dt = j, dtj
-                lo_r = ((lj - c) if sig == "CE" else (c - hj)) / risk
-                hi_r = ((hj - c) if sig == "CE" else (c - lj)) / risk
-                cl_r = ((cj - c) if sig == "CE" else (c - cj)) / risk
-                if lo_r <= sl_r: res_r = sl_r; break
-                if hi_r >= 1.0: sl_r = max(sl_r, float(int(hi_r) - 1))
-                if hi_r >= 1.5: sl_r = max(sl_r, 0.5)
-                if dtj.strftime("%H:%M") >= "15:15": res_r = cl_r; break
-            pnl1 = (res_r * risk * 0.35 * lot) - ((end_j - i) * 0.15 * lot)
-            done.add(day)
-            evs.append((dt, ex_dt, name, cost1, pnl1))
-    evs.sort(key=lambda x: (x[0], x[2]))
+        cached.append((name, lot, cost1, rows, e10, e50, adx_v))
 
-    def sim(allowed, min_day_bf, step_cap, comp):
+    def build_evs(full_time):
+        evs = []
+        for name, lot, cost1, rows, e10, e50, adx_v in cached:
+            n, done = len(rows), set()
+            for i in range(250, n - 1):
+                dt, hi, lo, c, _, _, e200 = rows[i]
+                day = dt.date()
+                if day in done: continue
+                hm = dt.strftime("%H:%M")
+                ok_t = ("09:20" <= hm <= "14:30") if full_time else (("09:20" <= hm <= "10:30") or ("13:30" <= hm <= "14:30"))
+                if not ok_t or adx_v[i] < 18.0: continue
+                sig = "CE" if (e10[i] > e50[i] and e10[i-1] <= e50[i-1] and c > e200) else ("PE" if (e10[i] < e50[i] and e10[i-1] >= e50[i-1] and c < e200) else None)
+                if not sig: continue
+                sl = min(rows[j][2] for j in range(i-5, i+1)) if sig == "CE" else max(rows[j][1] for j in range(i-5, i+1))
+                risk = abs(c - sl)
+                if risk <= 0 or risk / c < 0.0005 or risk / c > 0.01: continue
+                sl_r, res_r, ex_dt, end_j = -1.0, 0.0, dt, i
+                for j in range(i+1, n):
+                    dtj, hj, lj, cj = rows[j][:4]
+                    if dtj.date() != day: break
+                    end_j, ex_dt = j, dtj
+                    lo_r = ((lj - c) if sig == "CE" else (c - hj)) / risk
+                    hi_r = ((hj - c) if sig == "CE" else (c - lj)) / risk
+                    cl_r = ((cj - c) if sig == "CE" else (c - cj)) / risk
+                    if lo_r <= sl_r: res_r = sl_r; break
+                    if hi_r >= 1.0: sl_r = max(sl_r, float(int(hi_r) - 1))
+                    if hi_r >= 1.5: sl_r = max(sl_r, 0.5)
+                    if dtj.strftime("%H:%M") >= "15:15": res_r = cl_r; break
+                pnl1 = (res_r * risk * 0.35 * lot) - ((end_j - i) * 0.15 * lot)
+                done.add(day)
+                evs.append((dt, ex_dt, name, cost1, pnl1))
+        evs.sort(key=lambda x: (x[0], x[2]))
+        return evs
+
+    def sim(evs, allowed, min_day_bf, step_cap, comp):
         bal, add, low, tk, wins, act, by_m = 15000.0, 0.0, 15000.0, 0, 0, [], {}
         for ed, xd, nm, cost1, pnl1 in evs:
             if nm not in allowed: continue
@@ -488,17 +494,15 @@ def _run_1y_live_inner():
         wr = (wins * 100 / tk) if tk else 0
         return tk, wr, pm, nm_c, add, low, bal, bal - (15000.0 + add)
 
-    out = ["<b>1Y EMA 10/50 COMPOUNDING (₹15K Start)</b>"]
-    for lbl, alw, md in [
-        ("1) NI + SENSEX (Weekly Only)", {"NIFTY 50", "SENSEX"}, 1),
-        ("2) NI+SX All + BA/FI 18+", {"BANKNIFTY", "FINNIFTY", "NIFTY 50", "SENSEX"}, 18),
-        ("3) NI All + BA/FI 18+", {"BANKNIFTY", "FINNIFTY", "NIFTY 50"}, 18),
-        ("4) Only NIFTY 50", {"NIFTY 50"}, 1),
-    ]:
-        t1, w1, _, _, a1, l1, f1, n1 = sim(alw, md, 20000.0, False)
-        lines_b = [f"\n<b>{lbl} (T:{t1}, Win:{w1:.0f}%)</b>", f"1L Fixed: Low:₹{l1:,.0f} | <b>Net:₹{n1:+,.0f}</b>"]
-        for sc_lbl, sc_v in [("25k/L", 25000.0), ("20k/L", 20000.0), ("15k/L", 15000.0)]:
-            _, _, pm, nm_c, add, lo, fn, np = sim(alw, md, sc_v, True)
-            lines_b.append(f"{sc_lbl}: {pm}W/{nm_c}L Add:₹{add:,.0f} Low:₹{lo:,.0f} Final:₹{fn:,.0f} <b>₹{np:+,.0f}</b>")
-        out.append("\n".join(lines_b))
+    out = ["<b>1Y 2Win vs FULL TIME (₹15K Start)</b>"]
+    for m_lbl, ft in [("2Win (09:20-10:30 / 13:30-14:30)", False), ("FULL TIME (09:20-14:30)", True)]:
+        evs = build_evs(ft)
+        out.append(f"\n<b>--- {m_lbl} ---</b>")
+        for lbl, alw, md in [
+            ("NI+SX All + BA/FI 18+", {"BANKNIFTY", "FINNIFTY", "NIFTY 50", "SENSEX"}, 18),
+            ("NI + SENSEX (Weekly)", {"NIFTY 50", "SENSEX"}, 1),
+        ]:
+            t1, w1, _, _, _, l1, _, n1 = sim(evs, alw, md, 20000.0, False)
+            _, _, pm, nm_c, add, lo, fn, np = sim(evs, alw, md, 20000.0, True)
+            out.append(f"<b>{lbl}</b> (T:{t1}, Win:{w1:.0f}%)\n1L: Low:₹{l1:,.0f} Net:₹{n1:+,.0f}\n20k/L: {pm}W/{nm_c}L Add:₹{add:,.0f} Low:₹{lo:,.0f} Final:₹{fn:,.0f} (₹{np:+,.0f})")
     return "\n".join(out)
