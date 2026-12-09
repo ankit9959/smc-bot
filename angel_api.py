@@ -508,6 +508,7 @@ def _run_1y_live_inner():
     def run_one(strat, sl_m, rr):
         tk = wins = 0
         net1, bal, low = 0.0, 15000.0, 15000.0
+        day_cands = {}
         for name, lot, rows, emas, adx_v, rsi_v, st10_d, st10_v, st30_d, dlv in _BT_B1:
             n, done = len(rows), set()
             for i in range(210, n - 2):
@@ -590,10 +591,13 @@ def _run_1y_live_inner():
                     if dtj.strftime("%H:%M") >= "15:20": res_r = cl_r; break
 
                 pnl = (res_r * risk * 0.35 * lot) - ((end_j - ent_i) * 0.15 * lot) - 55.0
-                tk += 1
-                if pnl > 0: wins += 1
-                net1 += pnl; bal += pnl; low = min(low, bal)
+                day_cands.setdefault(day, []).append((rows[ent_i][0], pnl))
                 done.add(day)
+        for day in sorted(day_cands):
+            _, pnl = min(day_cands[day], key=lambda x: x[0])
+            tk += 1
+            if pnl > 0: wins += 1
+            net1 += pnl; bal += pnl; low = min(low, bal)
         return net1, tk, (wins*100/tk if tk else 0), low
 
     strats = [
@@ -612,7 +616,7 @@ def _run_1y_live_inner():
             if best is None or cand[0] > best[0]: best = cand
         res.append(best)
     res.sort(reverse=True)
-    out = ["<b>BATCH-1: 10 YOUTUBE SCALP (1/Day/Idx)</b>"]
+    out = ["<b>BATCH-1: 10 YOUTUBE (1 TRADE/DAY TOTAL)</b>"]
     for net1, nm, tag, tk, wr, low in res:
         out.append(f"<b>{nm}</b> [{tag}]\n   T:{tk} | Win:{wr:.0f}% | Low:₹{low:,.0f} | 1L:₹{net1:+,.0f}")
     return "\n".join(out)
