@@ -411,32 +411,34 @@ def _run_1y_live_inner():
             res[i] = v
         return res
 
-    cached = []
-    for name, lot, cost1 in idxs:
-        time.sleep(0.5)
-        rows = fetch_bse_sx() if name == "SENSEX" else fetch_1y_5m(name)
-        n = len(rows)
-        cl = [r[3] for r in rows]
-        emas = {p: ema_arr(cl, p) for p in (5, 8, 9, 10, 13, 20, 21, 50, 200)}
-        adx_v = [0.0]*n
-        atr = psm = nsm = adx = 0.0
-        for k in range(1, n):
-            _, h, l, c = rows[k][:4]
-            _, ph, pl, pc = rows[k-1][:4]
-            tr = max(h - l, abs(h - pc), abs(l - pc))
-            up, dn = h - ph, pl - l
-            atr = atr*(13/14) + tr/14
-            psm = psm*(13/14) + (up if (up > dn and up > 0) else 0.0)/14
-            nsm = nsm*(13/14) + (dn if (dn > up and dn > 0) else 0.0)/14
-            pdi = (100*psm/atr) if atr > 0 else 0.0
-            ndi = (100*nsm/atr) if atr > 0 else 0.0
-            dx = (100*abs(pdi-ndi)/(pdi+ndi)) if (pdi+ndi) > 0 else 0.0
-            adx = adx*(13/14) + dx/14; adx_v[k] = adx
-        cached.append((name, lot, cost1, rows, emas, adx_v))
+    global _BT_CACHE
+    if "_BT_CACHE" not in globals() or not _BT_CACHE:
+        _BT_CACHE = []
+        for name, lot, cost1 in idxs:
+            time.sleep(0.5)
+            rows = fetch_bse_sx() if name == "SENSEX" else fetch_1y_5m(name)
+            n = len(rows)
+            cl = [r[3] for r in rows]
+            emas = {p: ema_arr(cl, p) for p in (5, 8, 9, 10, 20, 21, 50, 200)}
+            adx_v = [0.0]*n
+            atr = psm = nsm = adx = 0.0
+            for k in range(1, n):
+                _, h, l, c = rows[k][:4]
+                _, ph, pl, pc = rows[k-1][:4]
+                tr = max(h - l, abs(h - pc), abs(l - pc))
+                up, dn = h - ph, pl - l
+                atr = atr*(13/14) + tr/14
+                psm = psm*(13/14) + (up if (up > dn and up > 0) else 0.0)/14
+                nsm = nsm*(13/14) + (dn if (dn > up and dn > 0) else 0.0)/14
+                pdi = (100*psm/atr) if atr > 0 else 0.0
+                ndi = (100*nsm/atr) if atr > 0 else 0.0
+                dx = (100*abs(pdi-ndi)/(pdi+ndi)) if (pdi+ndi) > 0 else 0.0
+                adx = adx*(13/14) + dx/14; adx_v[k] = adx
+            _BT_CACHE.append((name, lot, cost1, rows, emas, adx_v))
 
-    def test_combo(fam, p1, p2, rr, tr_f, win_m):
+    def test_combo(fam, p1, p2, rr, win_m):
         tk, wins, net1, bal, low = 0, 0, 0.0, 15000.0, 15000.0
-        for name, lot, cost1, rows, emas, adx_v in cached:
+        for name, lot, cost1, rows, emas, adx_v in _BT_CACHE:
             n, done = len(rows), {}
             for i in range(210, n - 2):
                 dt, hi, lo, c = rows[i][:4]
@@ -449,29 +451,21 @@ def _run_1y_live_inner():
                 sig, ent_i, ent_p, sl_p = None, i, c, 0.0
                 if fam == "5EMA":
                     e5 = emas[5][i]
-                    if lo > e5 and rows[i+1][2] < lo and (not tr_f or c < e200):
-                        sig, ent_i, ent_p, sl_p = "PE", i+1, lo, hi
-                    elif hi < e5 and rows[i+1][1] > hi and (not tr_f or c > e200):
-                        sig, ent_i, ent_p, sl_p = "CE", i+1, hi, lo
+                    if lo > e5 and rows[i+1][2] < lo: sig, ent_i, ent_p, sl_p = "PE", i+1, lo, hi
+                    elif hi < e5 and rows[i+1][1] > hi: sig, ent_i, ent_p, sl_p = "CE", i+1, hi, lo
                 elif fam == "PULL":
                     ef = emas[p1][i]
-                    if (not tr_f or c > e200) and lo <= ef and c > ef and c > rows[i-1][3]:
-                        sig, sl_p = "CE", min(lo, rows[i-1][2])
-                    elif (not tr_f or c < e200) and hi >= ef and c < ef and c < rows[i-1][3]:
-                        sig, sl_p = "PE", max(hi, rows[i-1][1])
+                    if c > e200 and lo <= ef and c > ef and c > rows[i-1][3]: sig, sl_p = "CE", min(lo, rows[i-1][2])
+                    elif c < e200 and hi >= ef and c < ef and c < rows[i-1][3]: sig, sl_p = "PE", max(hi, rows[i-1][1])
                 elif fam == "XOVR":
                     ef, es = emas[p1], emas[p2]
                     if adx_v[i] < 18.0: continue
-                    if ef[i] > es[i] and ef[i-1] <= es[i-1] and (not tr_f or c > e200):
-                        sig, sl_p = "CE", min(lo, rows[i-1][2])
-                    elif ef[i] < es[i] and ef[i-1] >= es[i-1] and (not tr_f or c < e200):
-                        sig, sl_p = "PE", max(hi, rows[i-1][1])
+                    if ef[i] > es[i] and ef[i-1] <= es[i-1] and c > e200: sig, sl_p = "CE", min(lo, rows[i-1][2])
+                    elif ef[i] < es[i] and ef[i-1] >= es[i-1] and c < e200: sig, sl_p = "PE", max(hi, rows[i-1][1])
                 elif fam == "IBAR":
                     if hi < rows[i-1][1] and lo > rows[i-1][2]:
-                        if rows[i+1][1] > hi and (not tr_f or c > e200):
-                            sig, ent_i, ent_p, sl_p = "CE", i+1, hi, lo
-                        elif rows[i+1][2] < lo and (not tr_f or c < e200):
-                            sig, ent_i, ent_p, sl_p = "PE", i+1, lo, hi
+                        if rows[i+1][1] > hi and c > e200: sig, ent_i, ent_p, sl_p = "CE", i+1, hi, lo
+                        elif rows[i+1][2] < lo and c < e200: sig, ent_i, ent_p, sl_p = "PE", i+1, lo, hi
                 if not sig: continue
                 risk = abs(ent_p - sl_p)
                 if risk <= 0 or risk/ent_p < 0.0004 or risk/ent_p > 0.0025: continue
@@ -496,26 +490,17 @@ def _run_1y_live_inner():
                 done[day] = done.get(day, 0) + 1
         return net1, tk, (wins*100/tk if tk else 0), low
 
-    res, tested = [], 0
+    res = []
     for rr in (1.5, 2.0, 0):
-        for tr_f in (0, 1):
-            for win_m in (0, 2):
-                tested += 1
-                net1, tk, wr, low = test_combo("5EMA", 0, 0, rr, tr_f, win_m)
-                if tk >= 30: res.append((net1, f"5EMA RR={rr or 'Tr'} T={tr_f} W={win_m}", tk, wr, low))
-                for p1 in (9, 20):
-                    tested += 1
-                    net1, tk, wr, low = test_combo("PULL", p1, 0, rr, tr_f, win_m)
-                    if tk >= 30: res.append((net1, f"Pull({p1}) RR={rr or 'Tr'} T={tr_f} W={win_m}", tk, wr, low))
-                for p1, p2 in ((5,13),(8,21),(9,21),(10,50)):
-                    tested += 1
-                    net1, tk, wr, low = test_combo("XOVR", p1, p2, rr, tr_f, win_m)
-                    if tk >= 30: res.append((net1, f"Xovr({p1}/{p2}) RR={rr or 'Tr'} T={tr_f} W={win_m}", tk, wr, low))
-                tested += 1
-                net1, tk, wr, low = test_combo("IBAR", 0, 0, rr, tr_f, win_m)
-                if tk >= 30: res.append((net1, f"InsideBar RR={rr or 'Tr'} T={tr_f} W={win_m}", tk, wr, low))
+        for win_m in (0, 2):
+            for fam, p1, p2, lbl in [
+                ("5EMA", 0, 0, "5EMA"), ("PULL", 9, 0, "Pull(9)"), ("PULL", 20, 0, "Pull(20)"),
+                ("XOVR", 8, 21, "Xovr(8/21)"), ("XOVR", 10, 50, "Xovr(10/50)"), ("IBAR", 0, 0, "InsideBar")
+            ]:
+                net1, tk, wr, low = test_combo(fam, p1, p2, rr, win_m)
+                if tk >= 25: res.append((net1, f"{lbl} RR={rr or 'Tr'} W={win_m}", tk, wr, low))
     res.sort(reverse=True)
-    out = [f"<b>1Y SCALPING SCAN (All 4 Indices | {tested} Combos | MaxSL 0.25%)</b>"]
+    out = ["<b>1Y SCALPING TOP-7 (All 4 | MaxSL 0.25%)</b>"]
     for idx, (net1, nm, tk, wr, low) in enumerate(res[:7], 1):
         out.append(f"{idx}) <b>{nm}</b>\n   T:{tk} | Win:{wr:.0f}% | Low:₹{low:,.0f} | 1L Net:₹{net1:+,.0f}")
     return "\n".join(out)
