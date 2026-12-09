@@ -417,7 +417,7 @@ def _run_1y_live_inner():
         rows = fetch_bse_sx() if name == "SENSEX" else fetch_1y_5m(name)
         n = len(rows)
         cl = [r[3] for r in rows]
-        emas = {p: ema_arr(cl, p) for p in (3, 5, 9, 10, 13, 15, 20, 21, 50, 200)}
+        emas = {p: ema_arr(cl, p) for p in (3, 5, 8, 9, 10, 13, 15, 20, 21, 50, 200)}
         adx_v, rsi_v = [0.0]*n, [50.0]*n
         atr = psm = nsm = adx = ag = al = 0.0
         for k in range(1, n):
