@@ -6,10 +6,10 @@ IST = timezone(timedelta(hours=5, minutes=30))
 HDR = {"User-Agent": "Mozilla/5.0"}
 
 INDICES = [
-    ("BANKNIFTY", "%5ENSEBANK", 30, 100, (200, 333)),
-    ("FINNIFTY", "NIFTY_FIN_SERVICE.NS", 60, 50, (100, 166)),
-    ("NIFTY 50", "%5ENSEI", 65, 50, (90, 153)),
-    ("SENSEX", "%5EBSESN", 20, 100, (200, 400)),
+    ("BANKNIFTY", "%5ENSEBANK", 30, 100, (180, 260)),
+    ("FINNIFTY", "NIFTY_FIN_SERVICE.NS", 60, 50, (90, 140)),
+    ("NIFTY 50", "%5ENSEI", 65, 50, (85, 125)),
+    ("SENSEX", "%5EBSESN", 20, 100, (180, 260)),
 ]
 
 _last_candle_ts = {}
@@ -236,7 +236,10 @@ def scan_india_5m_ema():
             if opt_type:
                 _last_candle_ts[name] = cd[i]["t"]
                 entry = cl[i]; risk = abs(entry - sl)
-                if risk <= 0 or risk / entry < 0.0005 or risk / entry > 0.01: continue
+                if risk <= 0 or risk / entry < 0.0005: continue
+                if risk > entry * 0.0025:
+                    risk = entry * 0.0025
+                    sl = (entry - risk) if opt_type == "CE" else (entry + risk)
                 real_b = angel_api.get_balance()
                 bal = min(real_b, _cap) if (angel_api._auto_trade and real_b is not None) else _cap
                 atm = round(entry / step) * step
