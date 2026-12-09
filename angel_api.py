@@ -404,119 +404,126 @@ def _run_1y_live_inner():
         return out
 
     idxs = [("BANKNIFTY", 30, 8250.0), ("FINNIFTY", 60, 8250.0), ("NIFTY 50", 65, 8125.0), ("SENSEX", 20, 6000.0)]
+    def ema_arr(arr, p):
+        res, v, k = [0.0]*len(arr), None, 2/(p+1)
+        for i, x in enumerate(arr):
+            v = x if v is None else x*k + v*(1-k)
+            res[i] = v
+        return res
+
     cached = []
     for name, lot, cost1 in idxs:
         time.sleep(1.0)
         rows = fetch_bse_sx() if name == "SENSEX" else fetch_1y_5m(name)
         n = len(rows)
-        e10, e50, adx_v = [0.0]*n, [0.0]*n, [0.0]*n
-        v10 = v50 = None
-        atr = psm = nsm = adx = 0.0
-        for k, (dt, h, l, c, e9, e21, e200) in enumerate(rows):
-            v10 = c if v10 is None else c*(2/11) + v10*(9/11)
-            v50 = c if v50 is None else c*(2/51) + v50*(49/51)
-            e10[k], e50[k] = v10, v50
-            if k == 0: continue
+        cl = [r[3] for r in rows]
+        emas = {p: ema_arr(cl, p) for p in (5, 9, 10, 13, 15, 20, 21, 50, 200)}
+        adx_v, rsi_v = [0.0]*n, [50.0]*n
+        atr = psm = nsm = adx = ag = al = 0.0
+        for k in range(1, n):
+            _, h, l, c = rows[k][:4]
             _, ph, pl, pc = rows[k-1][:4]
             tr = max(h - l, abs(h - pc), abs(l - pc))
             up, dn = h - ph, pl - l
-            pdm = up if (up > dn and up > 0) else 0.0
-            ndm = dn if (dn > up and dn > 0) else 0.0
             atr = atr*(13/14) + tr/14
-            psm = psm*(13/14) + pdm/14
-            nsm = nsm*(13/14) + ndm/14
+            psm = psm*(13/14) + (up if (up > dn and up > 0) else 0.0)/14
+            nsm = nsm*(13/14) + (dn if (dn > up and dn > 0) else 0.0)/14
             pdi = (100*psm/atr) if atr > 0 else 0.0
             ndi = (100*nsm/atr) if atr > 0 else 0.0
             dx = (100*abs(pdi-ndi)/(pdi+ndi)) if (pdi+ndi) > 0 else 0.0
-            adx = adx*(13/14) + dx/14
-            adx_v[k] = adx
-        cached.append((name, lot, cost1, rows, e10, e50, adx_v))
+            adx = adx*(13/14) + dx/14; adx_v[k] = adx
+            chg = c - pc
+            ag = ag*(13/14) + max(0.0, chg)/14
+            al = al*(13/14) + max(0.0, -chg)/14
+            rsi_v[k] = 100.0 - (100.0 / (1.0 + ag/al)) if al > 0 else 100.0
+        cached.append((name, lot, cost1, rows, emas, adx_v, rsi_v))
 
-    def build_evs(mode):
-        evs = []
-        for name, lot, cost1, rows, e10, e50, adx_v in cached:
-            n, done = len(rows), set()
-            for i in range(250, n - 2):
-                dt, hi, lo, c, _, _, e200 = rows[i]
+    def test_combo(fam, p1, p2, rr, max_r, tr_f, win_m):
+        tk, wins, net1, bal, low = 0, 0, 0.0, 15000.0, 15000.0
+        for name, lot, cost1, rows, emas, adx_v, rsi_v in cached:
+            if name in ("BANKNIFTY", "FINNIFTY"): continue
+            n, done = len(rows), {}
+            for i in range(210, n - 2):
+                dt, hi, lo, c = rows[i][:4]
                 day = dt.date()
-                if day in done: continue
+                if done.get(day, 0) >= 2: continue
                 hm = dt.strftime("%H:%M")
-                if not (("09:20" <= hm <= "10:30") or ("13:30" <= hm <= "14:30")): continue
-                if adx_v[i] < 18.0: continue
-                sig = "CE" if (e10[i] > e50[i] and e10[i-1] <= e50[i-1] and c > e200) else ("PE" if (e10[i] < e50[i] and e10[i-1] >= e50[i-1] and c < e200) else None)
+                if win_m == 0 and not (("09:20" <= hm <= "10:30") or ("13:30" <= hm <= "14:30")): continue
+                if win_m == 1 and not ("09:20" <= hm <= "11:30"): continue
+                if win_m == 2 and not ("09:20" <= hm <= "14:30"): continue
+                e200 = emas[200][i]
+                sig, ent_i, ent_p, sl_p = None, i, c, 0.0
+                if fam == "5EMA":
+                    e5 = emas[5][i]
+                    if lo > e5 and rows[i+1][2] < lo and (not tr_f or c < e200) and (p1 == 0 or rsi_v[i] > p1):
+                        sig, ent_i, ent_p, sl_p = "PE", i+1, lo, hi
+                    elif hi < e5 and rows[i+1][1] > hi and (not tr_f or c > e200) and (p1 == 0 or rsi_v[i] < 100-p1):
+                        sig, ent_i, ent_p, sl_p = "CE", i+1, hi, lo
+                elif fam == "PULL":
+                    ef = emas[p1][i]
+                    if (not tr_f or c > e200) and lo <= ef and c > ef and c > rows[i-1][3]:
+                        sig, sl_p = "CE", min(lo, rows[i-1][2])
+                    elif (not tr_f or c < e200) and hi >= ef and c < ef and c < rows[i-1][3]:
+                        sig, sl_p = "PE", max(hi, rows[i-1][1])
+                elif fam == "XOVR":
+                    ef, es = emas[p1], emas[p2]
+                    if adx_v[i] < 18.0: continue
+                    if ef[i] > es[i] and ef[i-1] <= es[i-1] and (not tr_f or c > e200):
+                        sig, sl_p = "CE", min(lo, rows[i-1][2])
+                    elif ef[i] < es[i] and ef[i-1] >= es[i-1] and (not tr_f or c < e200):
+                        sig, sl_p = "PE", max(hi, rows[i-1][1])
+                elif fam == "IBAR":
+                    if hi < rows[i-1][1] and lo > rows[i-1][2]:
+                        if rows[i+1][1] > hi and (not tr_f or c > e200):
+                            sig, ent_i, ent_p, sl_p = "CE", i+1, hi, lo
+                        elif rows[i+1][2] < lo and (not tr_f or c < e200):
+                            sig, ent_i, ent_p, sl_p = "PE", i+1, lo, hi
                 if not sig: continue
-                ent_i, ent_px, sl_px = i, c, 0.0
-                if mode == "cross":
-                    brk = False
-                    for k in range(i+1, min(n-1, i+4)):
-                        if rows[k][0].date() != day: break
-                        if sig == "CE" and rows[k][1] > hi:
-                            ent_i, ent_px, sl_px, brk = k, hi, lo, True; break
-                        if sig == "PE" and rows[k][2] < lo:
-                            ent_i, ent_px, sl_px, brk = k, lo, hi, True; break
-                    if not brk: continue
-                else:
-                    sl_px = min(rows[j][2] for j in range(i-5, i+1)) if sig == "CE" else max(rows[j][1] for j in range(i-5, i+1))
-                risk = abs(ent_px - sl_px)
-                if risk <= 0 or risk / ent_px < 0.0005: continue
-                if mode == "skip25" and risk / ent_px > 0.0025: continue
-                elif mode == "cap25": risk = min(risk, ent_px * 0.0025)
-                elif risk / ent_px > 0.01: continue
-                sl_r, res_r, ex_dt, end_j = -1.0, 0.0, rows[ent_i][0], ent_i
+                risk = abs(ent_p - sl_p)
+                if risk <= 0 or risk/ent_p < 0.0004 or risk/ent_p > max_r: continue
+                res_r, sl_r, end_j = 0.0, -1.0, ent_i
                 for j in range(ent_i+1, n):
                     dtj, hj, lj, cj = rows[j][:4]
                     if dtj.date() != day: break
-                    end_j, ex_dt = j, dtj
-                    lo_r = ((lj - ent_px) if sig == "CE" else (ent_px - hj)) / risk
-                    hi_r = ((hj - ent_px) if sig == "CE" else (ent_px - lj)) / risk
-                    cl_r = ((cj - ent_px) if sig == "CE" else (ent_px - cj)) / risk
+                    end_j = j
+                    lo_r = ((lj - ent_p) if sig == "CE" else (ent_p - hj)) / risk
+                    hi_r = ((hj - ent_p) if sig == "CE" else (ent_p - lj)) / risk
+                    cl_r = ((cj - ent_p) if sig == "CE" else (ent_p - cj)) / risk
                     if lo_r <= sl_r: res_r = sl_r; break
-                    if hi_r >= 1.0: sl_r = max(sl_r, float(int(hi_r) - 1))
-                    if hi_r >= 1.5: sl_r = max(sl_r, 0.5)
+                    if rr > 0 and hi_r >= rr: res_r = rr; break
+                    if rr == 0:
+                        if hi_r >= 1.0: sl_r = max(sl_r, float(int(hi_r)-1))
+                        if hi_r >= 1.5: sl_r = max(sl_r, 0.5)
                     if dtj.strftime("%H:%M") >= "15:15": res_r = cl_r; break
-                pnl1 = (res_r * risk * 0.35 * lot) - ((end_j - ent_i) * 0.15 * lot)
-                done.add(day)
-                evs.append((rows[ent_i][0], ex_dt, name, cost1, pnl1))
-        evs.sort(key=lambda x: (x[0], x[2]))
-        return evs
+                pnl = (res_r * risk * 0.35 * lot) - ((end_j - ent_i) * 0.15 * lot) - 55.0
+                tk += 1
+                if pnl > 0: wins += 1
+                net1 += pnl; bal += pnl; low = min(low, bal)
+                done[day] = done.get(day, 0) + 1
+        return net1, tk, (wins*100/tk if tk else 0), low
 
-    def sim(evs, allowed, min_day_bf, step_cap, comp):
-        bal, add, low, tk, wins, act, by_m = 15000.0, 0.0, 15000.0, 0, 0, [], {}
-        for ed, xd, nm, cost1, pnl1 in evs:
-            if nm not in allowed: continue
-            if nm in ("BANKNIFTY", "FINNIFTY") and ed.day < min_day_bf: continue
-            act_n = []
-            for ax, am, ap, aym in act:
-                if ax <= ed:
-                    bal += ap; low = min(low, bal); by_m[aym] += ap
-                    if bal < 15000.0: top = 15000.0 - bal; bal += top; add += top
-                else: act_n.append((ax, am, ap, aym))
-            act = act_n
-            ym = ed.strftime("%Y-%m"); by_m.setdefault(ym, 0.0)
-            free = bal - sum(x[1] for x in act)
-            if free < cost1: continue
-            lots = min(max(1, int(bal // step_cap)), int(free // cost1)) if comp else 1
-            net = (pnl1 * lots) - (55.0 + 10.0 * (lots - 1))
-            tk += 1
-            if net > 0: wins += 1
-            act.append((xd, lots * cost1, net, ym))
-        for _, _, ap, aym in act:
-            bal += ap; low = min(low, bal); by_m[aym] += ap
-            if bal < 15000.0: top = 15000.0 - bal; bal += top; add += top
-        pm = sum(1 for v in by_m.values() if v > 0)
-        nm_c = sum(1 for v in by_m.values() if v <= 0)
-        wr = (wins * 100 / tk) if tk else 0
-        return tk, wr, pm, nm_c, add, low, bal, bal - (15000.0 + add)
-
-    out = ["<b>1Y RISK COMPARISON (NI+SX+BA/FI 18+)</b>"]
-    for lbl, md in [
-        ("1) Current (5-Cdl 1%)", "base"),
-        ("2) Cross Hi/Lo + Same Cdl SL", "cross"),
-        ("3) Capped 0.25% SL (No Skip)", "cap25"),
-        ("4) Skip Risk over 0.25%", "skip25"),
-    ]:
-        evs = build_evs(md)
-        t1, w1, _, _, _, l1, _, n1 = sim(evs, {"BANKNIFTY", "FINNIFTY", "NIFTY 50", "SENSEX"}, 18, 20000.0, False)
-        _, _, pm, nm_c, add, lo, fn, np = sim(evs, {"BANKNIFTY", "FINNIFTY", "NIFTY 50", "SENSEX"}, 18, 20000.0, True)
-        out.append(f"\n<b>{lbl}</b> (T:{t1}, Win:{w1:.0f}%)\n1L: Low:₹{l1:,.0f} Net:₹{n1:+,.0f}\n20k/L: {pm}W/{nm_c}L Add:₹{add:,.0f} Low:₹{lo:,.0f} Net:₹{np:+,.0f}")
+    res, tested = [], 0
+    for rr in (1.5, 2.0, 3.0, 0):
+        for max_r in (0.0015, 0.0020, 0.0025):
+            for tr_f in (0, 1):
+                for win_m in (0, 1, 2):
+                    for p1 in (0, 60, 70):
+                        tested += 1
+                        net1, tk, wr, low = test_combo("5EMA", p1, 0, rr, max_r, tr_f, win_m)
+                        if tk >= 30: res.append((net1, f"5EMA(R={p1}) RR={rr or 'Tr'} SL={max_r*100:.2f}% T={tr_f} W={win_m}", tk, wr, low))
+                    for p1 in (5, 9, 10, 20):
+                        tested += 1
+                        net1, tk, wr, low = test_combo("PULL", p1, 0, rr, max_r, tr_f, win_m)
+                        if tk >= 30: res.append((net1, f"Pull({p1}) RR={rr or 'Tr'} SL={max_r*100:.2f}% T={tr_f} W={win_m}", tk, wr, low))
+                    for p1, p2 in ((3,9),(5,13),(5,20),(8,21),(9,15),(9,21),(10,50)):
+                        tested += 1
+                        net1, tk, wr, low = test_combo("XOVR", p1, p2, rr, max_r, tr_f, win_m)
+                        if tk >= 30: res.append((net1, f"Xovr({p1}/{p2}) RR={rr or 'Tr'} SL={max_r*100:.2f}% T={tr_f} W={win_m}", tk, wr, low))
+                    tested += 1
+                    net1, tk, wr, low = test_combo("IBAR", 0, 0, rr, max_r, tr_f, win_m)
+                    if tk >= 30: res.append((net1, f"InsideBar RR={rr or 'Tr'} SL={max_r*100:.2f}% T={tr_f} W={win_m}", tk, wr, low))
+    res.sort(reverse=True)
+    out = [f"<b>1Y SCALPING SCAN ({tested} Combos | NI+SX | MaxSL 0.15-0.25%)</b>"]
+    for idx, (net1, nm, tk, wr, low) in enumerate(res[:7], 1):
+        out.append(f"{idx}) <b>{nm}</b>\n   T:{tk} | Win:{wr:.0f}% | Low:₹{low:,.0f} | 1L Net:₹{net1:+,.0f}")
     return "\n".join(out)
