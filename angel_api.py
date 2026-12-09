@@ -371,7 +371,7 @@ def run_1y_live():
 
 def _run_1y_live_inner():
     import time
-    def fetch_1y_1m(name):
+    def fetch_1y_5m_ohlc(name):
         ak, _, _, _, px = _cfg()
         jwt, _ = ensure_login()
         if not jwt: return []
@@ -380,9 +380,9 @@ def _run_1y_live_inner():
         if not tok: return []
         end = datetime.now(IST)
         all_r, seen = [], set()
-        for k in range(12, 0, -1):
-            f_dt, t_dt = end - timedelta(days=k*30), end - timedelta(days=(k-1)*30)
-            p = {"exchange": exch, "symboltoken": tok, "interval": "ONE_MINUTE", "fromdate": f_dt.strftime("%Y-%m-%d 09:15"), "todate": t_dt.strftime("%Y-%m-%d 15:30")}
+        for k in range(4, 0, -1):
+            f_dt, t_dt = end - timedelta(days=k*95), end - timedelta(days=(k-1)*95)
+            p = {"exchange": exch, "symboltoken": tok, "interval": "FIVE_MINUTE", "fromdate": f_dt.strftime("%Y-%m-%d 09:15"), "todate": t_dt.strftime("%Y-%m-%d 15:30")}
             for _ in range(3):
                 try:
                     r = requests.post(CANDLE_URL, headers=_hdr(ak, jwt), json=p, proxies=px, timeout=15).json()
@@ -392,30 +392,13 @@ def _run_1y_live_inner():
                             ts = int(datetime.fromisoformat(x[0]).timestamp())
                             if ts not in seen:
                                 seen.add(ts)
-                                all_r.append((datetime.fromtimestamp(ts, IST), float(x[2]), float(x[3]), float(x[4])))
+                                all_r.append((datetime.fromtimestamp(ts, IST), float(x[1]), float(x[2]), float(x[3]), float(x[4])))
                         break
                 except Exception: pass
                 time.sleep(0.45)
             time.sleep(0.35)
         all_r.sort(key=lambda z: z[0])
         return all_r
-
-    def resamp(rows1m, tf):
-        if tf == 1: return rows1m
-        out, cur_k, b = [], None, None
-        for dt, h, l, c in rows1m:
-            m = dt.hour * 60 + dt.minute - 555
-            if m < 0: continue
-            k = (dt.date(), m // tf)
-            if k != cur_k:
-                if b: out.append(tuple(b))
-                cur_k, b = k, [dt, h, l, c]
-            else:
-                if h > b[1]: b[1] = h
-                if l < b[2]: b[2] = l
-                b[3] = c
-        if b: out.append(tuple(b))
-        return out
 
     def ema_arr(arr, p):
         res, v, k = [0.0]*len(arr), None, 2/(p+1)
@@ -424,81 +407,81 @@ def _run_1y_live_inner():
             res[i] = v
         return res
 
-    def adx_arr(rows):
-        n = len(rows)
-        out = [0.0]*n
-        atr = psm = nsm = adx = 0.0
-        for k in range(1, n):
-            _, h, l, _ = rows[k]
-            _, ph, pl, pc = rows[k-1]
-            tr = max(h-l, abs(h-pc), abs(l-pc))
-            up, dn = h-ph, pl-l
-            atr = atr*(13/14) + tr/14
-            psm = psm*(13/14) + (up if (up > dn and up > 0) else 0.0)/14
-            nsm = nsm*(13/14) + (dn if (dn > up and dn > 0) else 0.0)/14
-            pdi = (100*psm/atr) if atr > 0 else 0.0
-            ndi = (100*nsm/atr) if atr > 0 else 0.0
-            dx = (100*abs(pdi-ndi)/(pdi+ndi)) if (pdi+ndi) > 0 else 0.0
-            adx = adx*(13/14) + dx/14; out[k] = adx
-        return out
+    def build_pd(rows):
+        days_o, by_d = [], {}
+        for dt, _, h, l, c in rows:
+            d = dt.date()
+            if d not in by_d:
+                by_d[d] = [h, l]; days_o.append(d)
+            else:
+                if h > by_d[d][0]: by_d[d][0] = h
+                if l < by_d[d][1]: by_d[d][1] = l
+        pd_map = {}
+        for idx_d, d in enumerate(days_o):
+            pd_map[d] = (None, None) if idx_d == 0 else tuple(by_d[days_o[idx_d-1]])
+        return pd_map
 
     idxs = [("BANKNIFTY", 30, 8250.0), ("FINNIFTY", 60, 8250.0), ("NIFTY 50", 65, 8125.0), ("SENSEX", 20, 6000.0)]
-    global _BT_1M
-    if "_BT_1M" not in globals() or not _BT_1M:
-        _BT_1M = []
+    global _BT_SR
+    if "_BT_SR" not in globals() or not _BT_SR:
+        _BT_SR = []
         for name, lot, cost1 in idxs:
-            _BT_1M.append((name, lot, cost1, fetch_1y_1m(name)))
+            rows = fetch_1y_5m_ohlc(name)
+            e200 = ema_arr([r[4] for r in rows], 200)
+            pd_m = build_pd(rows)
+            _BT_SR.append((name, lot, cost1, rows, e200, pd_m))
 
-    def test_tf(tf):
+    def run_sr(sl_m, rr, use_e200):
         ev_by_day = {}
-        for name, lot, cost1, r1m in _BT_1M:
-            rows = resamp(r1m, tf)
-            n = len(rows)
-            if n < 220: continue
-            cl = [r[3] for r in rows]
-            e10, e50, e200 = ema_arr(cl, 10), ema_arr(cl, 50), ema_arr(cl, 200)
-            adx_v = adx_arr(rows)
-            done = set()
-            for i in range(210, n - 1):
-                dt, _, _, c = rows[i]
+        for name, lot, cost1, rows, e200, pd_m in _BT_SR:
+            n, done = len(rows), set()
+            for i in range(210, n - 2):
+                dt, op, hi, lo, c = rows[i]
                 day = dt.date()
                 if day in done: continue
                 hm = dt.strftime("%H:%M")
                 if not (("09:20" <= hm < "10:30") or ("13:30" <= hm < "14:30")): continue
-                if adx_v[i] < 18.0: continue
+                rng = hi - lo
+                if rng <= 0: continue
+                body = abs(c - op)
+                avg_r = sum(rows[k][2] - rows[k][3] for k in range(i-10, i)) / 10.0
+                if body / rng < 0.65 or rng < avg_r * 1.4: continue
+                pdh, pdl = pd_m.get(day, (None, None))
+                sw_hi = max(rows[k][2] for k in range(i-24, i))
+                sw_lo = min(rows[k][3] for k in range(i-24, i))
+                at_sup = (lo <= sw_lo * 1.0015 and c > sw_lo) or (pdl and lo <= pdl * 1.0015 and c > pdl)
+                at_res = (hi >= sw_hi * 0.9985 and c < sw_hi) or (pdh and hi >= pdh * 0.9985 and c < pdh)
                 sig = None
-                if e10[i] > e50[i] and e10[i-1] <= e50[i-1] and c > e200[i]:
-                    sig, sl = "CE", min(r[2] for r in rows[i-4:i+1])
-                elif e10[i] < e50[i] and e10[i-1] >= e50[i-1] and c < e200[i]:
-                    sig, sl = "PE", max(r[1] for r in rows[i-4:i+1])
-                if not sig: continue
-                risk = abs(c - sl)
-                if risk <= 0 or risk/c < 0.0005: continue
-                if risk > c * 0.0025: risk = c * 0.0025
-                res_r, sl_r, end_j = 0.0, -1.0, i
-                for j in range(i + 1, n):
-                    dtj, hj, lj, cj = rows[j]
+                if c > op and at_sup and rows[i+1][2] > hi:
+                    if not use_e200 or c > e200[i]: sig, ent_p, sl_p = "CE", hi, lo
+                elif c < op and at_res and rows[i+1][3] < lo:
+                    if not use_e200 or c < e200[i]: sig, ent_p, sl_p = "PE", lo, hi
+                if not sig or rows[i+1][0].date() != day: continue
+                risk = abs(ent_p - sl_p)
+                if risk <= 0 or risk / ent_p < 0.0005: continue
+                if sl_m == "CAP25" and risk > ent_p * 0.0025: risk = ent_p * 0.0025
+                elif sl_m == "NAT50" and risk / ent_p > 0.0050: continue
+                res_r, sl_r, end_j = 0.0, -1.0, i + 1
+                for j in range(i + 2, n):
+                    dtj, _, hj, lj, cj = rows[j]
                     if dtj.date() != day: break
                     end_j = j
-                    lo_r = ((lj - c) if sig == "CE" else (c - hj)) / risk
-                    hi_r = ((hj - c) if sig == "CE" else (c - lj)) / risk
-                    cl_r = ((cj - c) if sig == "CE" else (c - cj)) / risk
+                    lo_r = ((lj - ent_p) if sig == "CE" else (ent_p - hj)) / risk
+                    hi_r = ((hj - ent_p) if sig == "CE" else (ent_p - lj)) / risk
+                    cl_r = ((cj - ent_p) if sig == "CE" else (ent_p - cj)) / risk
                     if lo_r <= sl_r: res_r = sl_r; break
-                    if hi_r >= 1.0: sl_r = max(sl_r, float(int(hi_r) - 1))
-                    if hi_r >= 1.5: sl_r = max(sl_r, 0.5)
+                    if rr > 0 and hi_r >= rr: res_r = rr; break
+                    if rr == 0:
+                        if hi_r >= 1.0: sl_r = max(sl_r, float(int(hi_r) - 1))
+                        if hi_r >= 1.5: sl_r = max(sl_r, 0.5)
                     if dtj.strftime("%H:%M") >= "15:20": res_r = cl_r; break
-                hold_5m = (rows[end_j][0] - dt).total_seconds() / 300.0
-                pnl1 = (res_r * risk * 0.35 * lot) - (hold_5m * 0.15 * lot) - 55.0
-                ev_by_day.setdefault(day, []).append((dt, pnl1, cost1))
+                pnl1 = (res_r * risk * 0.35 * lot) - ((end_j - (i+1)) * 0.15 * lot) - 55.0
+                ev_by_day.setdefault(day, []).append((rows[i+1][0], pnl1, cost1))
                 done.add(day)
-
-        tk = wins = 0
-        net1 = 0.0
-        bal, low, add = 15000.0, 15000.0, 0.0
+        tk = wins = 0; net1 = 0.0; bal, low, add = 15000.0, 15000.0, 0.0
         for day in sorted(ev_by_day):
             for _, pnl1, cost1 in sorted(ev_by_day[day], key=lambda x: x[0]):
-                if bal < cost1:
-                    need = cost1 - bal; add += need; bal += need
+                if bal < cost1: need = cost1 - bal; add += need; bal += need
                 lots = max(1, int(bal // 20000.0))
                 tk += 1
                 if pnl1 > 0: wins += 1
@@ -506,8 +489,12 @@ def _run_1y_live_inner():
         wr = (wins * 100.0 / tk) if tk else 0.0
         return tk, wr, net1, bal - 15000.0 - add, low, add
 
-    out = ["<b>1Y BOT TIMEFRAME TEST (EMA 10/50 | Cap 0.25% SL)</b>"]
-    for tf in (1, 2, 3, 4, 5):
-        tk, wr, net1, netc, low, add = test_tf(tf)
-        out.append(f"\n<b>{tf} Min</b> | T:{tk} | Win:{wr:.0f}%\n   1L Net:₹{net1:+,.0f} | 20k/L: Add:₹{add:,.0f} Low:₹{low:,.0f} Net:₹{netc:+,.0f}")
+    out = ["<b>1Y S/R + INSTITUTIONAL CANDLE (5m)</b>"]
+    for sl_m, rr, u200, lbl in [
+        ("CAP25", 0, False, "1) S/R + Inst [Cap 0.25% | Trail]"),
+        ("NAT50", 2.0, False, "2) S/R + Inst [Nat 0.50% | Fix 1:2]"),
+        ("CAP25", 0, True, "3) S/R + Inst + 200EMA [Cap 0.25% | Trail]"),
+    ]:
+        tk, wr, net1, netc, low, add = run_sr(sl_m, rr, u200)
+        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | 1L:₹{net1:+,.0f}\n20k/L: Add:₹{add:,.0f} | Low:₹{low:,.0f} | Net:₹{netc:+,.0f}")
     return "\n".join(out)
