@@ -505,118 +505,66 @@ def _run_1y_live_inner():
             dlv = build_days(rows)
             _BT_B1.append((name, lot, rows, emas, adx_v, rsi_v, st10_d, st10_v, st30_d, dlv))
 
-    def run_one(strat, sl_m, rr):
-        tk = wins = 0
-        net1, bal, low = 0.0, 15000.0, 15000.0
-        day_cands = {}
-        for name, lot, rows, emas, adx_v, rsi_v, st10_d, st10_v, st30_d, dlv in _BT_B1:
-            n, done = len(rows), set()
+    def test_9ema(mode):
+        ev_by_day = {}
+        for name, lot, rows, emas, _, _, _, _, _, _ in _BT_B1:
+            n = len(rows)
+            e9_a, e200_a = emas[9], emas[200]
             for i in range(210, n - 2):
                 dt, hi, lo, c = rows[i][:4]
                 day = dt.date()
-                if day in done: continue
                 hm = dt.strftime("%H:%M")
-                if not (("09:20" <= hm <= "10:30") or ("13:30" <= hm <= "14:45")): continue
-                e200 = emas[200][i]
-                ph, pl, pc = rows[i-1][1], rows[i-1][2], rows[i-1][3]
-                sig, ent_i, ent_p, sl_p = None, i, c, 0.0
-                if strat == "S1_5EMA":
-                    e5 = emas[5][i]
-                    if lo > e5 and rows[i+1][2] < lo: sig, ent_i, ent_p, sl_p = "PE", i+1, lo, hi
-                    elif hi < e5 and rows[i+1][1] > hi: sig, ent_i, ent_p, sl_p = "CE", i+1, hi, lo
-                elif strat == "S2_9_15_ADX":
-                    e9, e15 = emas[9], emas[15]
-                    if adx_v[i] >= 20.0:
-                        if e9[i] > e15[i] and e9[i-1] <= e15[i-1]:
-                            sig, sl_p = "CE", min(r[2] for r in rows[i-4:i+1])
-                        elif e9[i] < e15[i] and e9[i-1] >= e15[i-1]:
-                            sig, sl_p = "PE", max(r[1] for r in rows[i-4:i+1])
-                elif strat == "S3_9_20_PULL":
-                    e9, e20 = emas[9][i], emas[20][i]
-                    if e9 > e20 and lo <= e9 and c > e9 and c > pc:
-                        sig, sl_p = "CE", min(lo, pl)
-                    elif e9 < e20 and hi >= e9 and c < e9 and c < pc:
-                        sig, sl_p = "PE", max(hi, ph)
-                elif strat == "S4_ORB15":
-                    oh, ol = dlv[day][0], dlv[day][1]
-                    if hm >= "09:30" and oh and ol:
-                        if c > oh and pc <= oh: sig, sl_p = "CE", min(lo, pl)
-                        elif c < ol and pc >= ol: sig, sl_p = "PE", max(hi, ph)
-                elif strat == "S5_IBAR":
-                    if hi < ph and lo > pl:
-                        if rows[i+1][1] > hi and c > e200: sig, ent_i, ent_p, sl_p = "CE", i+1, hi, lo
-                        elif rows[i+1][2] < lo and c < e200: sig, ent_i, ent_p, sl_p = "PE", i+1, lo, hi
-                elif strat == "S6_ST_200":
-                    if st10_d[i] == 1 and st10_d[i-1] == -1 and c > e200: sig, sl_p = "CE", st10_v[i]
-                    elif st10_d[i] == -1 and st10_d[i-1] == 1 and c < e200: sig, sl_p = "PE", st10_v[i]
-                elif strat == "S7_DUAL_ST":
-                    if st10_d[i] == 1 and st10_d[i-1] == -1 and st30_d[i] == 1: sig, sl_p = "CE", st10_v[i]
-                    elif st10_d[i] == -1 and st10_d[i-1] == 1 and st30_d[i] == -1: sig, sl_p = "PE", st10_v[i]
-                elif strat == "S8_PDH_PDL":
-                    pdh, pdl = dlv[day][2], dlv[day][3]
-                    if pdh and pdl:
-                        if c > pdh and pc <= pdh: sig, sl_p = "CE", min(lo, pl)
-                        elif c < pdl and pc >= pdl: sig, sl_p = "PE", max(hi, ph)
-                elif strat == "S9_CPR":
-                    _, _, _, _, bc, tc, nar = dlv[day]
-                    if nar and bc and tc:
-                        if c > tc and pc <= tc: sig, sl_p = "CE", bc
-                        elif c < bc and pc >= bc: sig, sl_p = "PE", tc
-                elif strat == "S10_EMA9_RSI":
-                    e9, pe9 = emas[9][i], emas[9][i-1]
-                    if c > e9 and pc <= pe9 and rsi_v[i] > 60: sig, sl_p = "CE", min(lo, pl)
-                    elif c < e9 and pc >= pe9 and rsi_v[i] < 40: sig, sl_p = "PE", max(hi, ph)
-
-                if not sig or rows[ent_i][0].date() != day: continue
+                if not (("09:20" <= hm <= "10:30") or ("13:30" <= hm <= "14:30")): continue
+                pc, e9, pe9, e200 = rows[i-1][3], e9_a[i], e9_a[i-1], e200_a[i]
+                sig = None
+                if c > e9 and pc <= pe9 and rows[i+1][1] > hi:
+                    if mode == "EMA200" and c <= e200: continue
+                    sig, ent_p, sl_p = "CE", hi, lo
+                elif c < e9 and pc >= pe9 and rows[i+1][2] < lo:
+                    if mode == "EMA200" and c >= e200: continue
+                    sig, ent_p, sl_p = "PE", lo, hi
+                if not sig or rows[i+1][0].date() != day: continue
                 risk = abs(ent_p - sl_p)
-                if risk <= 0 or risk/ent_p < 0.0004: continue
-                if sl_m == "CAP25" and risk > ent_p * 0.0025:
+                if risk <= 0 or risk / ent_p < 0.0004: continue
+                if mode == "CAP25" and risk > ent_p * 0.0025:
                     risk = ent_p * 0.0025
-                elif sl_m == "NAT50" and risk/ent_p > 0.0050:
-                    continue
+                ev_by_day.setdefault(day, []).append((rows[i+1][0], name, lot, rows, i+1, ent_p, risk, sig))
 
-                res_r, sl_r, end_j = 0.0, -1.0, ent_i
-                for j in range(ent_i+1, n):
+        tk = wins = 0
+        net1 = 0.0
+        bal, low, add = 20000.0, 20000.0, 0.0
+        for day in sorted(ev_by_day):
+            evs = sorted(ev_by_day[day], key=lambda x: x[0])
+            if bal < 10000.0:
+                need = 10000.0 - bal; add += need; bal += need
+            lots = max(1, int(bal // 20000.0))
+            max_idx = 2 if bal >= 20000.0 else 1
+            done_idx, taken = set(), 0
+            for ent_dt, name, lot, rows, ent_i, ent_p, risk, sig in evs:
+                if name in done_idx or taken >= max_idx: continue
+                n, res_r, end_j = len(rows), 0.0, ent_i
+                for j in range(ent_i + 1, n):
                     dtj, hj, lj, cj = rows[j][:4]
                     if dtj.date() != day: break
                     end_j = j
                     lo_r = ((lj - ent_p) if sig == "CE" else (ent_p - hj)) / risk
                     hi_r = ((hj - ent_p) if sig == "CE" else (ent_p - lj)) / risk
                     cl_r = ((cj - ent_p) if sig == "CE" else (ent_p - cj)) / risk
-                    if lo_r <= sl_r: res_r = sl_r; break
-                    if rr > 0 and hi_r >= rr: res_r = rr; break
-                    if rr == 0:
-                        if hi_r >= 1.0: sl_r = max(sl_r, float(int(hi_r)-1))
-                        if hi_r >= 1.5: sl_r = max(sl_r, 0.5)
+                    if lo_r <= -1.0: res_r = -1.0; break
+                    if hi_r >= 2.0: res_r = 2.0; break
                     if dtj.strftime("%H:%M") >= "15:20": res_r = cl_r; break
+                pnl1 = (res_r * risk * 0.35 * lot) - ((end_j - ent_i) * 0.15 * lot) - 55.0
+                tk += 1
+                if pnl1 > 0: wins += 1
+                net1 += pnl1
+                bal += pnl1 * lots
+                low = min(low, bal)
+                done_idx.add(name); taken += 1
+        wr = (wins * 100.0 / tk) if tk else 0.0
+        return tk, wr, net1, bal, bal - 20000.0 - add, low, add
 
-                pnl = (res_r * risk * 0.35 * lot) - ((end_j - ent_i) * 0.15 * lot) - 55.0
-                day_cands.setdefault(day, []).append((rows[ent_i][0], pnl))
-                done.add(day)
-        for day in sorted(day_cands):
-            _, pnl = min(day_cands[day], key=lambda x: x[0])
-            tk += 1
-            if pnl > 0: wins += 1
-            net1 += pnl; bal += pnl; low = min(low, bal)
-        return net1, tk, (wins*100/tk if tk else 0), low
-
-    strats = [
-        ("S1_5EMA", "1. 5EMA"), ("S2_9_15_ADX", "2. 9/15+ADX"),
-        ("S3_9_20_PULL", "3. 9/20 Pull"), ("S4_ORB15", "4. 15m ORB"),
-        ("S5_IBAR", "5. InsideBar"), ("S6_ST_200", "6. ST(10,3)+200"),
-        ("S7_DUAL_ST", "7. Dual ST"), ("S8_PDH_PDL", "8. PDH/PDL"),
-        ("S9_CPR", "9. Narrow CPR"), ("S10_EMA9_RSI", "10. 9EMA+RSI"),
-    ]
-    res = []
-    for code, nm in strats:
-        best = None
-        for sl_m, rr, tag in [("CAP25", 0, "Cap0.25/Tr"), ("CAP25", 2.0, "Cap0.25/1:2"), ("NAT50", 0, "Nat0.5/Tr")]:
-            net1, tk, wr, low = run_one(code, sl_m, rr)
-            cand = (net1, nm, tag, tk, wr, low)
-            if best is None or cand[0] > best[0]: best = cand
-        res.append(best)
-    res.sort(reverse=True)
-    out = ["<b>BATCH-1: 10 YOUTUBE (1 TRADE/DAY TOTAL)</b>"]
-    for net1, nm, tag, tk, wr, low in res:
-        out.append(f"<b>{nm}</b> [{tag}]\n   T:{tk} | Win:{wr:.0f}% | Low:₹{low:,.0f} | 1L:₹{net1:+,.0f}")
+    out = ["<b>1Y 9-EMA CROSS (Fix 1:2 | ₹20k Start | 20k/L | Max 2/Day)</b>"]
+    for mode, lbl in [("PURE", "1) Pure 9EMA (Exact Candle SL)"), ("CAP25", "2) 9EMA (Cap 0.25% SL)"), ("EMA200", "3) 9EMA + 200EMA Filter")]:
+        tk, wr, net1, fin, netc, low, add = test_9ema(mode)
+        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | 1L Net:₹{net1:+,.0f}\n20k/L: Add:₹{add:,.0f} | Low:₹{low:,.0f} | Final:₹{fin:,.0f} (Net:₹{netc:+,.0f})")
     return "\n".join(out)
