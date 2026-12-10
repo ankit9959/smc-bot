@@ -370,121 +370,45 @@ def run_1y_live():
         return f'ERR: {e}'
 
 def _run_1y_live_inner():
-    import time
-    def fetch_1y_5m_ohlc(name):
-        ak, _, _, _, px = _cfg()
-        jwt, _ = ensure_login()
-        if not jwt: return []
-        exch = "BSE" if name == "SENSEX" else "NSE"
-        tok = "99919000" if name == "SENSEX" else IDX_TOKS.get(name)
-        if not tok: return []
-        end = datetime.now(IST)
-        all_r, seen = [], set()
-        for k in range(4, 0, -1):
-            f_dt, t_dt = end - timedelta(days=k*95), end - timedelta(days=(k-1)*95)
-            p = {"exchange": exch, "symboltoken": tok, "interval": "FIVE_MINUTE", "fromdate": f_dt.strftime("%Y-%m-%d 09:15"), "todate": t_dt.strftime("%Y-%m-%d 15:30")}
-            for _ in range(3):
-                try:
-                    r = requests.post(CANDLE_URL, headers=_hdr(ak, jwt), json=p, proxies=px, timeout=15).json()
-                    data = r.get("data") or []
-                    if data:
-                        for x in data:
-                            ts = int(datetime.fromisoformat(x[0]).timestamp())
-                            if ts not in seen:
-                                seen.add(ts)
-                                all_r.append((datetime.fromtimestamp(ts, IST), float(x[1]), float(x[2]), float(x[3]), float(x[4])))
-                        break
-                except Exception: pass
-                time.sleep(0.45)
-            time.sleep(0.35)
-        all_r.sort(key=lambda z: z[0])
-        return all_r
-
-    def build_pd(rows):
-        days_o, by_d = [], {}
-        for dt, _, h, l, _ in rows:
-            d = dt.date()
-            if d not in by_d:
-                by_d[d] = [h, l]; days_o.append(d)
-            else:
-                if h > by_d[d][0]: by_d[d][0] = h
-                if l < by_d[d][1]: by_d[d][1] = l
-        pd_map = {}
-        for idx_d, d in enumerate(days_o):
-            pd_map[d] = (None, None) if idx_d == 0 else tuple(by_d[days_o[idx_d-1]])
-        return pd_map
-
-    idxs = [("BANKNIFTY", 30, 8250.0), ("FINNIFTY", 60, 8250.0), ("NIFTY 50", 65, 8125.0), ("SENSEX", 20, 6000.0)]
-    global _BT_LIQ
-    if "_BT_LIQ" not in globals() or not _BT_LIQ:
-        _BT_LIQ = []
-        for name, lot, cost1 in idxs:
-            rows = fetch_1y_5m_ohlc(name)
-            _BT_LIQ.append((name, lot, cost1, rows, build_pd(rows)))
-
-    def run_liq(morn_only, sl_m, rr):
-        ev_by_day = {}
-        for name, lot, cost1, rows, pd_m in _BT_LIQ:
-            n = len(rows)
-            cur_d, hi_sw, lo_sw, done = None, False, False, set()
-            for i in range(1, n - 2):
-                dt, op, hi, lo, c = rows[i]
-                day = dt.date()
-                if day != cur_d:
-                    cur_d, hi_sw, lo_sw = day, False, False
-                pdh, pdl = pd_m.get(day, (None, None))
-                if not pdh or not pdl: continue
-                if hi > pdh: hi_sw = True
-                if lo < pdl: lo_sw = True
-                if day in done: continue
-                hm = dt.strftime("%H:%M")
-                if morn_only and not ("09:20" <= hm < "10:30"): continue
-                if not morn_only and not (("09:20" <= hm < "10:30") or ("13:30" <= hm < "14:30")): continue
-                sig = None
-                if hi_sw and c < op and rows[i+1][3] < lo:
-                    sig, ent_p, sl_p = "PE", lo, hi
-                elif lo_sw and c > op and rows[i+1][2] > hi:
-                    sig, ent_p, sl_p = "CE", hi, lo
-                if not sig or rows[i+1][0].date() != day: continue
-                risk = abs(ent_p - sl_p)
-                if risk <= 0 or risk / ent_p < 0.0004: continue
-                if sl_m == "CAP25" and risk > ent_p * 0.0025: risk = ent_p * 0.0025
-                elif sl_m == "NAT50" and risk / ent_p > 0.0050: continue
-                res_r, sl_r, end_j = 0.0, -1.0, i + 1
-                for j in range(i + 2, n):
-                    dtj, _, hj, lj, cj = rows[j]
-                    if dtj.date() != day: break
-                    end_j = j
-                    lo_r = ((lj - ent_p) if sig == "CE" else (ent_p - hj)) / risk
-                    hi_r = ((hj - ent_p) if sig == "CE" else (ent_p - lj)) / risk
-                    cl_r = ((cj - ent_p) if sig == "CE" else (ent_p - cj)) / risk
-                    if lo_r <= sl_r: res_r = sl_r; break
-                    if rr > 0 and hi_r >= rr: res_r = rr; break
-                    if rr == 0:
-                        if hi_r >= 1.0: sl_r = max(sl_r, float(int(hi_r) - 1))
-                        if hi_r >= 1.5: sl_r = max(sl_r, 0.5)
-                    if dtj.strftime("%H:%M") >= "15:20": res_r = cl_r; break
-                pnl1 = (res_r * risk * 0.35 * lot) - ((end_j - (i+1)) * 0.15 * lot) - 55.0
-                ev_by_day.setdefault(day, []).append((rows[i+1][0], pnl1, cost1))
-                done.add(day)
-        tk = wins = 0; net1 = 0.0; bal, low, add = 15000.0, 15000.0, 0.0
-        for day in sorted(ev_by_day):
-            for _, pnl1, cost1 in sorted(ev_by_day[day], key=lambda x: x[0]):
-                if bal < cost1: need = cost1 - bal; add += need; bal += need
-                lots = max(1, int(bal // 20000.0))
-                tk += 1
-                if pnl1 > 0: wins += 1
-                net1 += pnl1; bal += pnl1 * lots; low = min(low, bal)
-        wr = (wins * 100.0 / tk) if tk else 0.0
-        return tk, wr, net1, bal - 15000.0 - add, low, add
-
-    out = ["<b>1Y STOCK LEARNERS PDH/PDL SWEEP (5m)</b>"]
-    for mo, sl_m, rr, lbl in [
-        (True,  "CAP25", 0,   "1) Morning Only [Cap0.25/Trail]"),
-        (True,  "NAT50", 3.0, "2) Morning Only [Nat0.50/1:3]"),
-        (False, "CAP25", 0,   "3) Both Win [Cap0.25/Trail]"),
-        (False, "NAT50", 3.0, "4) Both Win [Nat0.50/1:3]"),
-    ]:
-        tk, wr, net1, netc, low, add = run_liq(mo, sl_m, rr)
-        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | 1L:₹{net1:+,.0f}\n20k/L: Add:₹{add:,.0f} | Low:₹{low:,.0f} | Net:₹{netc:+,.0f}")
+    ensure_login()
+    def _ema(vals, n):
+        k = 2.0 / (n + 1)
+        out = [vals[0]]
+        for v in vals[1:]:
+            out.append(v * k + out[-1] * (1 - k))
+        return out
+    def _adx(cd):
+        atr = psm = nsm = adx = 0.0
+        for k in range(1, len(cd)):
+            h, l = cd[k]["h"], cd[k]["l"]
+            ph, pl, pc = cd[k-1]["h"], cd[k-1]["l"], cd[k-1]["c"]
+            tr = max(h - l, abs(h - pc), abs(l - pc))
+            up, dn = h - ph, pl - l
+            pdm = up if (up > dn and up > 0) else 0.0
+            ndm = dn if (dn > up and dn > 0) else 0.0
+            atr = atr * (13/14) + tr / 14
+            psm = psm * (13/14) + pdm / 14
+            nsm = nsm * (13/14) + ndm / 14
+            pdi = (100 * psm / atr) if atr > 0 else 0.0
+            ndi = (100 * nsm / atr) if atr > 0 else 0.0
+            dx = (100 * abs(pdi - ndi) / (pdi + ndi)) if (pdi + ndi) > 0 else 0.0
+            adx = adx * (13/14) + dx / 14
+        return adx
+    out = ["<b>10 DEC LIVE CHECK (Angel API)</b>"]
+    for nm in ("SENSEX", "NIFTY 50"):
+        cd = get_5m_candles(nm)
+        if not cd:
+            out.append(f"\n<b>{nm}</b>: No Data")
+            continue
+        cl = [x["c"] for x in cd]
+        e10, e50, e200 = _ema(cl, 10), _ema(cl, 50), _ema(cl, 200)
+        td = str(cd[-1]["t"])[:10]
+        out.append(f"\n<b>{nm} ({len(cd)} candles | {td})</b>")
+        for idx in range(max(1, len(cd)-90), len(cd)):
+            t = str(cd[idx]["t"])
+            if td in t and any(x in t for x in ("09:45", "09:50", "09:55", "10:00", "10:05")):
+                adx = _adx(cd[:idx+1])
+                sig = "PE✅" if (e10[idx] < e50[idx] and e10[idx-1] >= e50[idx-1] and cl[idx] < e200[idx] and adx >= 18.0) else "-"
+                tm = t[11:16] if len(t) >= 16 else t
+                out.append(f"{tm} | C:{cl[idx]:.1f} | 10:{e10[idx]:.1f} | 50:{e50[idx]:.1f} | 200:{e200[idx]:.1f} | ADX:{adx:.2f} | {sig}")
     return "\n".join(out)
