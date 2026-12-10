@@ -115,8 +115,11 @@ def _close_trade(name, tr, live_price, title):
     res_r = ((live_price - tr["entry"]) if tr["type"] == "CE" else (tr["entry"] - live_price)) / tr["risk"]
     mins_held = max(5.0, (time.time() - tr["entry_ts"]) / 60.0)
     net = (res_r * tr["risk"] * 0.35 * qty) - ((mins_held / 5.0) * 0.15 * qty) - (55.0 + 10.0 * (tr["lots"] - 1))
-    _cap += net
     real_b = angel_api.get_balance()
+    if real_b is not None and tr.get("bal_before") is not None:
+        _cap = max(0.0, _cap + (real_b - tr["bal_before"]))
+    else:
+        _cap += net
     bal_str = f"₹{real_b:,.2f}" if real_b is not None else f"₹{_cap:,.0f}"
     send_india_telegram(f"<b>{title}: {name} {tr['type']} ({tr['lots']}L)</b>\nSpot: {live_price:.2f} | Wallet: {bal_str}{ord_note}")
     _active_india.pop(name, None)
@@ -251,7 +254,6 @@ def scan_india_5m_ema():
                 cost1 = (opt_ltp * lot_use) if opt_ltp else (pr[1] * lot_use)
                 lots = min(max(1, int(bal // 20000)), int(bal // cost1)) if bal >= cost1 else 0
                 if lots <= 0:
-                    _done_today.add(name)
                     send_india_telegram(f"<b>SKIPPED {name}:</b> Bal ₹{bal:,.0f} under 1 Lot ₹{cost1:,.0f}")
                     continue
                 qty = lots * lot_use
@@ -263,7 +265,7 @@ def scan_india_5m_ema():
                     ord_msg = f"BUY ID {res}" if ok else res
                 _daily_count += 1; _done_today.add(name)
                 be = entry + risk if opt_type == "CE" else entry - risk
-                _active_india[name] = {"type": opt_type, "entry": entry, "risk": risk, "sl": sl, "step": 0, "lots": lots, "lot": lot_use, "entry_ts": time.time(), "opt_sym": opt_sym, "opt_tok": opt_tok}
+                _active_india[name] = {"type": opt_type, "entry": entry, "risk": risk, "sl": sl, "step": 0, "lots": lots, "lot": lot_use, "entry_ts": time.time(), "opt_sym": opt_sym, "opt_tok": opt_tok, "bal_before": real_b}
                 ltp_s = f"₹{opt_ltp:.2f}" if opt_ltp else "N/A"
                 send_india_telegram(f"<b>INDIA 5M EMA ({_daily_count}/4): {name} {opt_type}</b>\nContract: {opt_sym or atm} | LTP: {ltp_s}\nLots: {lots} ({qty} Qty) | Bal: ₹{bal:,.0f}\nSpot: {entry:.2f} | SL: {sl:.2f} | BE: {be:.2f}\nOrder: {ord_msg}")
         except Exception as e:
