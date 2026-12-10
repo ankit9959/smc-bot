@@ -370,6 +370,8 @@ def run_1y_live():
         return f'ERR: {e}'
 
 def _run_1y_live_inner():
+    from datetime import datetime, timezone, timedelta
+    IST = timezone(timedelta(hours=5, minutes=30))
     ensure_login()
     def _ema(vals, n):
         k = 2.0 / (n + 1)
@@ -402,13 +404,12 @@ def _run_1y_live_inner():
             continue
         cl = [x["c"] for x in cd]
         e10, e50, e200 = _ema(cl, 10), _ema(cl, 50), _ema(cl, 200)
-        td = str(cd[-1]["t"])[:10]
-        out.append(f"\n<b>{nm} ({len(cd)} candles | {td})</b>")
+        td = datetime.fromtimestamp(int(cd[-1]["t"]), IST).strftime("%Y-%m-%d")
+        out.append(f"\n<b>{nm} ({len(cd)} | {td})</b>")
         for idx in range(max(1, len(cd)-90), len(cd)):
-            t = str(cd[idx]["t"])
-            if td in t and any(x in t for x in ("09:45", "09:50", "09:55", "10:00", "10:05")):
+            dt = datetime.fromtimestamp(int(cd[idx]["t"]), IST)
+            if dt.strftime("%Y-%m-%d") == td and dt.strftime("%H:%M") in ("09:45", "09:50", "09:55", "10:00", "10:05"):
                 adx = _adx(cd[:idx+1])
                 sig = "PE✅" if (e10[idx] < e50[idx] and e10[idx-1] >= e50[idx-1] and cl[idx] < e200[idx] and adx >= 18.0) else "-"
-                tm = t[11:16] if len(t) >= 16 else t
-                out.append(f"{tm} | C:{cl[idx]:.1f} | 10:{e10[idx]:.1f} | 50:{e50[idx]:.1f} | 200:{e200[idx]:.1f} | ADX:{adx:.2f} | {sig}")
+                out.append(f"{dt.strftime('%H:%M')} | C:{cl[idx]:.1f} | 10:{e10[idx]:.1f} | 50:{e50[idx]:.1f} | 200:{e200[idx]:.1f} | ADX:{adx:.2f} | {sig}")
     return "\n".join(out)
