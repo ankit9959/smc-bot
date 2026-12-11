@@ -374,10 +374,10 @@ def _run_1y_live_inner():
     jwt, _ = ensure_login()
     if not jwt:
         return "Angel Login Failed"
-    idxs = [("BANKNIFTY", 30), ("FINNIFTY", 60), ("NIFTY 50", 65), ("SENSEX", 20)]
+    idxs = [("BANKNIFTY", 30, 6600.0), ("FINNIFTY", 60, 6900.0), ("NIFTY 50", 65, 6825.0), ("SENSEX", 20, 4400.0)]
     end = datetime.now(IST)
     data = {}
-    for name, lot in idxs:
+    for name, lot, cost1 in idxs:
         tok = IDX_TOKS.get(name)
         if not tok:
             continue
@@ -431,84 +431,116 @@ def _run_1y_live_inner():
             dx = (100 * abs(pdi - ndi) / (pdi + ndi)) if (pdi + ndi) > 0 else 0.0
             adx = adx * (13/14) + dx / 14
             adx_arr[k] = adx
-        rows = [(all_rows[k][0], all_rows[k][1], all_rows[k][2], all_rows[k][3], e10[k], e50[k], e200[k]) for k in range(len(all_rows))]
-        data[name] = (lot, rows, adx_arr)
+        by_dt = {}
+        for k in range(len(all_rows)):
+            by_dt[all_rows[k][0]] = (k, all_rows[k][1], all_rows[k][2], all_rows[k][3], e10[k], e50[k], e200[k], adx_arr[k])
+        data[name] = (lot, cost1, all_rows, by_dt)
 
-    def sim(use_200):
-        evs = []
-        for name, (lot, rows, adx_arr) in data.items():
-            done = set()
-            for i in range(200, len(rows) - 1):
-                dt, hi, lo, c, e9, e21, e200 = rows[i]
-                day, tm = dt.date(), dt.strftime("%H:%M")
-                if dt.weekday() not in (0, 1, 2, 3, 4) or day in done:
+    all_dts = sorted({dt for (_, _, rows, _) in data.values() for (dt, _, _, _) in rows})
+
+    def sim_live(use_200):
+        free_bal, add, low = 20000.0, 0.0, 20000.0
+        active, done_today, cur_day = {}, set(), None
+        daily_cnt, tk, skipped, wins = 0, 0, 0, 0
+
+        for dt in all_dts:
+            day = dt.date()
+            if cur_day != day:
+                # Close any leftover day-end
+                for nm in list(active.keys()):
+                    tr = active.pop(nm)
+                    free_bal += tr["cost"]
+                cur_day = day
+                done_today.clear()
+                daily_cnt = 0
+
+            tm = dt.strftime("%H:%M")
+            # 1) Manage active trades
+            for nm in list(active.keys()):
+                lot, cost1, rows, by_dt = data[nm]
+                if dt not in by_dt:
                     continue
-                if not (("09:20" <= tm < "10:30") or ("13:30" <= tm < "14:30")):
-                    continue
-                if adx_arr[i] < 18.0:
-                    continue
-                p9, p21 = rows[i-1][4], rows[i-1][5]
-                if use_200:
-                    sig = "CE" if (p9 <= p21 and e9 > e21 and c > e200) else ("PE" if (p9 >= p21 and e9 < e21 and c < e200) else None)
+                k, hi, lo, c, _, _, _, _ = by_dt[dt]
+                tr = active[nm]
+                lo_r = ((lo - tr["ent"]) if tr["sig"] == "CE" else (tr["ent"] - hi)) / tr["risk"]
+                hi_r = ((hi - tr["ent"]) if tr["sig"] == "CE" else (tr["ent"] - lo)) / tr["risk"]
+                cl_r = ((c - tr["ent"]) if tr["sig"] == "CE" else (tr["ent"] - c)) / tr["risk"]
+                ex_r = None
+                if lo_r <= tr["sl_r"]:
+                    ex_r = tr["sl_r"]
                 else:
-                    sig = "CE" if (p9 <= p21 and e9 > e21) else ("PE" if (p9 >= p21 and e9 < e21) else None)
+                    if 1.5 <= hi_r < 2.0 and not tr["l15"]:
+                        tr["l15"] = True; tr["sl_r"] = max(tr["sl_r"], 0.5)
+                    if hi_r >= 1.0:
+                        tr["sl_r"] = max(tr["sl_r"], float(int(hi_r) - 1))
+                    if tm >= "15:20":
+                        ex_r = cl_r
+                if ex_r is not None:
+                    bars = max(1, k - tr["ent_k"])
+                    qty = tr["lots"] * lot
+                    pnl = (ex_r * tr["risk"] * 0.35 * qty) - (bars * 0.15 * qty) - (55.0 + 10.0 * (tr["lots"] - 1))
+                    if pnl > 0:
+                        wins += 1
+                    free_bal += tr["cost"] + pnl
+                    active.pop(nm)
+                    eq = free_bal + sum(v["cost"] for v in active.values())
+                    if eq < low:
+                        low = eq
+                    if eq < 20000.0:
+                        tp = 20000.0 - eq
+                        free_bal += tp; add += tp
+
+            # 2) Scan new entries in INDICES order
+            if dt.weekday() not in (0, 1, 2, 3, 4):
+                continue
+            if not (("09:20" <= tm < "10:30") or ("13:30" <= tm < "14:30")):
+                continue
+            for nm, lot, cost1 in idxs:
+                if nm not in data:
+                    continue
+                if nm in active or nm in done_today or daily_cnt >= 4:
+                    continue
+                _, _, rows, by_dt = data[nm]
+                if dt not in by_dt:
+                    continue
+                k, hi, lo, c, e10, e50, e200, adx = by_dt[dt]
+                if k < 200 or adx < 18.0:
+                    continue
+                pe10, pe50 = data[nm][2][k-1][3], None
+                # prev candle EMA via sorted rows lookup
+                prev_dt = rows[k-1][0]
+                _, _, _, _, pe10, pe50, _, _ = by_dt[prev_dt]
+                if use_200:
+                    sig = "CE" if (pe10 <= pe50 and e10 > e50 and c > e200) else ("PE" if (pe10 >= pe50 and e10 < e50 and c < e200) else None)
+                else:
+                    sig = "CE" if (pe10 <= pe50 and e10 > e50) else ("PE" if (pe10 >= pe50 and e10 < e50) else None)
                 if not sig:
                     continue
-                sl = min(x[2] for x in rows[i-5:i+1]) if sig == "CE" else max(x[1] for x in rows[i-5:i+1])
+                sl = min(rows[x][2] for x in range(k-5, k+1)) if sig == "CE" else max(rows[x][1] for x in range(k-5, k+1))
                 risk = abs(c - sl)
                 if risk <= 0 or risk / c < 0.0005:
                     continue
                 if risk > c * 0.0025:
                     risk = c * 0.0025
-                sl_r, res_r, end_j, l15 = -1.0, 0.0, i, False
-                for j in range(i + 1, len(rows)):
-                    if rows[j][0].date() != day:
-                        break
-                    end_j = j
-                    dtj, hj, lj, cj = rows[j][:4]
-                    lo_r = ((lj - c) if sig == "CE" else (c - hj)) / risk
-                    hi_r = ((hj - c) if sig == "CE" else (c - lj)) / risk
-                    cl_r = ((cj - c) if sig == "CE" else (c - cj)) / risk
-                    if lo_r <= sl_r:
-                        res_r = sl_r; break
-                    if 1.5 <= hi_r < 2.0 and not l15:
-                        l15 = True; sl_r = max(sl_r, 0.5)
-                    if hi_r >= 1.0:
-                        sl_r = max(sl_r, float(int(hi_r) - 1))
-                    if dtj.strftime("%H:%M") >= "15:20":
-                        res_r = cl_r; break
-                else:
-                    cj = rows[end_j][3]
-                    res_r = ((cj - c) if sig == "CE" else (c - cj)) / risk
-                pnl1 = (res_r * risk * 0.35 * lot) - ((end_j - i) * 0.15 * lot)
-                done.add(day)
-                evs.append((dt, day, pnl1))
+                lots = min(max(1, int(free_bal // 20000.0)), int(free_bal // cost1)) if free_bal >= cost1 else 0
+                if lots <= 0:
+                    skipped += 1
+                    continue
+                cost = lots * cost1
+                free_bal -= cost
+                daily_cnt += 1
+                tk += 1
+                done_today.add(nm)
+                active[nm] = {"sig": sig, "ent": c, "risk": risk, "lots": lots, "cost": cost, "ent_k": k, "sl_r": -1.0, "l15": False}
 
-        evs.sort(key=lambda x: x[0])
-        day_cnt = {}
-        cap, add, low, net1, tk, wins = 20000.0, 0.0, 20000.0, 0.0, 0, 0
-        for dt, day, pnl1 in evs:
-            if day_cnt.get(day, 0) >= 4:
-                continue
-            day_cnt[day] = day_cnt.get(day, 0) + 1
-            tk += 1
-            if pnl1 > 55.0:
-                wins += 1
-            net1 += (pnl1 - 55.0)
-            lots = max(1, int(cap // 20000))
-            netc = (pnl1 * lots) - (55.0 + 10.0 * (lots - 1))
-            cap += netc
-            if cap < low:
-                low = cap
-            if cap < 20000.0:
-                tp = 20000.0 - cap
-                cap += tp; add += tp
+        for nm in list(active.keys()):
+            free_bal += active.pop(nm)["cost"]
         wr = (wins * 100.0 / tk) if tk else 0.0
-        net_tot = cap - 20000.0 - add
-        return tk, wr, net1, add, low, net_tot
+        net = free_bal - 20000.0 - add
+        return tk, skipped, wr, add, low, free_bal, net
 
-    out = [f"<b>1Y EXACT LIVE BOT ({len(data)} Idx | 10/50 EMA)</b>"]
+    out = ["<b>1Y REAL LIVE-MARGIN COMP (₹20k Start | Free-Cash + Skip)</b>"]
     for lbl, u200 in [("1) LIVE BOT (With 200 EMA)", True), ("2) WITHOUT 200 EMA", False)]:
-        tk, wr, n1, add, low, nt = sim(u200)
-        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | 1L:₹{n1:+,.0f}\n20k/L: Add:₹{add:,.0f} | Low:₹{low:,.0f} | Net:₹{nt:+,.0f}")
+        tk, sk, wr, add, low, fin, net = sim_live(u200)
+        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Skip:{sk} | Win:{wr:.0f}%\nAdd:₹{add:,.0f} | Low:₹{low:,.0f} | Final:₹{fin:,.0f}\nNet Profit: ₹{net:+,.0f}")
     return "\n".join(out)
