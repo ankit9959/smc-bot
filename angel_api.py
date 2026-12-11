@@ -370,18 +370,55 @@ def run_1y_live():
         return f'ERR: {e}'
 
 def _run_1y_live_inner():
-    ensure_login()
+    ak, _, _, _, px = _cfg()
+    jwt, _ = ensure_login()
+    if not jwt:
+        return "Angel Login Failed"
     idxs = [("BANKNIFTY", 30), ("FINNIFTY", 60), ("NIFTY 50", 65), ("SENSEX", 20)]
+    end = datetime.now(IST)
     data = {}
     for name, lot in idxs:
-        rows = fetch_1y_5m(name)
-        if not rows or len(rows) < 250:
+        tok = IDX_TOKS.get(name)
+        if not tok:
             continue
+        exch = "BSE" if name == "SENSEX" else "NSE"
+        all_rows, seen = [], set()
+        for k in range(9, 0, -1):
+            f_dt = end - timedelta(days=k * 40)
+            t_dt = end - timedelta(days=(k - 1) * 40)
+            p = {"exchange": exch, "symboltoken": tok, "interval": "FIVE_MINUTE",
+                 "fromdate": f_dt.strftime("%Y-%m-%d 09:15"),
+                 "todate": t_dt.strftime("%Y-%m-%d 15:30")}
+            for _ in range(3):
+                try:
+                    time.sleep(0.35)
+                    r = requests.post(CANDLE_URL, headers=_hdr(ak, jwt), json=p, proxies=px, timeout=15).json()
+                    raw = r.get("data") or []
+                    if raw:
+                        for x in raw:
+                            ts = int(datetime.fromisoformat(x[0]).timestamp())
+                            if ts not in seen:
+                                seen.add(ts)
+                                all_rows.append((datetime.fromtimestamp(ts, IST), float(x[2]), float(x[3]), float(x[4])))
+                        break
+                except Exception:
+                    time.sleep(0.8)
+        if len(all_rows) < 250:
+            continue
+        all_rows.sort(key=lambda z: z[0])
+        cl = [z[3] for z in all_rows]
+        def _ema(vals, n):
+            kf = 2.0 / (n + 1)
+            res = [vals[0]]
+            for v in vals[1:]:
+                res.append(v * kf + res[-1] * (1 - kf))
+            return res
+        e10, e50, e200 = _ema(cl, 10), _ema(cl, 50), _ema(cl, 200)
         atr = psm = nsm = adx = 0.0
-        adx_arr = [0.0] * len(rows)
-        for k in range(1, len(rows)):
-            h, l = rows[k][1], rows[k][2]
-            ph, pl, pc = rows[k-1][1], rows[k-1][2], rows[k-1][3]
+        adx_arr = [0.0] * len(all_rows)
+        for k in range(1, len(all_rows)):
+            h, l = all_rows[k][1], all_rows[k][2]
+            ph, pl, pc = all_rows[k-1][1], all_rows[k-1][2], all_rows[k-1][3]
             tr = max(h - l, abs(h - pc), abs(l - pc))
             up, dn = h - ph, pl - l
             pdm = up if (up > dn and up > 0) else 0.0
@@ -394,6 +431,7 @@ def _run_1y_live_inner():
             dx = (100 * abs(pdi - ndi) / (pdi + ndi)) if (pdi + ndi) > 0 else 0.0
             adx = adx * (13/14) + dx / 14
             adx_arr[k] = adx
+        rows = [(all_rows[k][0], all_rows[k][1], all_rows[k][2], all_rows[k][3], e10[k], e50[k], e200[k]) for k in range(len(all_rows))]
         data[name] = (lot, rows, adx_arr)
 
     def sim(use_200):
@@ -469,8 +507,8 @@ def _run_1y_live_inner():
         net_tot = cap - 20000.0 - add
         return tk, wr, net1, add, low, net_tot
 
-    out = ["<b>1Y TEST: LIVE BOT vs NO 200 EMA (5m)</b>"]
-    for lbl, u200 in [("1) LIVE BOT (With 200 EMA)", True), ("2) WITHOUT 200 EMA (Only 10/50 + ADX)", False)]:
+    out = [f"<b>1Y EXACT LIVE BOT ({len(data)} Idx | 10/50 EMA)</b>"]
+    for lbl, u200 in [("1) LIVE BOT (With 200 EMA)", True), ("2) WITHOUT 200 EMA", False)]:
         tk, wr, n1, add, low, nt = sim(u200)
         out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | 1L:₹{n1:+,.0f}\n20k/L: Add:₹{add:,.0f} | Low:₹{low:,.0f} | Net:₹{nt:+,.0f}")
     return "\n".join(out)
