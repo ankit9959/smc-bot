@@ -370,20 +370,18 @@ def run_1y_live():
         return f'ERR: {e}'
 
 def _run_1y_live_inner():
-    from datetime import datetime, timezone, timedelta
-    IST = timezone(timedelta(hours=5, minutes=30))
     ensure_login()
-    def _ema(vals, n):
-        k = 2.0 / (n + 1)
-        out = [vals[0]]
-        for v in vals[1:]:
-            out.append(v * k + out[-1] * (1 - k))
-        return out
-    def _adx(cd):
+    idxs = [("BANKNIFTY", 30), ("FINNIFTY", 60), ("NIFTY 50", 65), ("SENSEX", 20)]
+    data = {}
+    for name, lot in idxs:
+        rows = fetch_1y_5m(name)
+        if not rows or len(rows) < 250:
+            continue
         atr = psm = nsm = adx = 0.0
-        for k in range(1, len(cd)):
-            h, l = cd[k]["h"], cd[k]["l"]
-            ph, pl, pc = cd[k-1]["h"], cd[k-1]["l"], cd[k-1]["c"]
+        adx_arr = [0.0] * len(rows)
+        for k in range(1, len(rows)):
+            h, l = rows[k][1], rows[k][2]
+            ph, pl, pc = rows[k-1][1], rows[k-1][2], rows[k-1][3]
             tr = max(h - l, abs(h - pc), abs(l - pc))
             up, dn = h - ph, pl - l
             pdm = up if (up > dn and up > 0) else 0.0
@@ -395,21 +393,84 @@ def _run_1y_live_inner():
             ndi = (100 * nsm / atr) if atr > 0 else 0.0
             dx = (100 * abs(pdi - ndi) / (pdi + ndi)) if (pdi + ndi) > 0 else 0.0
             adx = adx * (13/14) + dx / 14
-        return adx
-    out = ["<b>10 DEC LIVE CHECK (Angel API)</b>"]
-    for nm in ("SENSEX", "NIFTY 50"):
-        cd = get_5m_candles(nm)
-        if not cd:
-            out.append(f"\n<b>{nm}</b>: No Data")
-            continue
-        cl = [x["c"] for x in cd]
-        e10, e50, e200 = _ema(cl, 10), _ema(cl, 50), _ema(cl, 200)
-        td = datetime.fromtimestamp(int(cd[-1]["t"]), IST).strftime("%Y-%m-%d")
-        out.append(f"\n<b>{nm} ({len(cd)} | {td})</b>")
-        for idx in range(max(1, len(cd)-90), len(cd)):
-            dt = datetime.fromtimestamp(int(cd[idx]["t"]), IST)
-            if dt.strftime("%Y-%m-%d") == td and dt.strftime("%H:%M") in ("09:45", "09:50", "09:55", "10:00", "10:05"):
-                adx = _adx(cd[:idx+1])
-                sig = "PE✅" if (e10[idx] < e50[idx] and e10[idx-1] >= e50[idx-1] and cl[idx] < e200[idx] and adx >= 18.0) else "-"
-                out.append(f"{dt.strftime('%H:%M')} | C:{cl[idx]:.1f} | 10:{e10[idx]:.1f} | 50:{e50[idx]:.1f} | 200:{e200[idx]:.1f} | ADX:{adx:.2f} | {sig}")
+            adx_arr[k] = adx
+        data[name] = (lot, rows, adx_arr)
+
+    def sim(use_200):
+        evs = []
+        for name, (lot, rows, adx_arr) in data.items():
+            done = set()
+            for i in range(200, len(rows) - 1):
+                dt, hi, lo, c, e9, e21, e200 = rows[i]
+                day, tm = dt.date(), dt.strftime("%H:%M")
+                if dt.weekday() not in (0, 1, 2, 3, 4) or day in done:
+                    continue
+                if not (("09:20" <= tm < "10:30") or ("13:30" <= tm < "14:30")):
+                    continue
+                if adx_arr[i] < 18.0:
+                    continue
+                p9, p21 = rows[i-1][4], rows[i-1][5]
+                if use_200:
+                    sig = "CE" if (p9 <= p21 and e9 > e21 and c > e200) else ("PE" if (p9 >= p21 and e9 < e21 and c < e200) else None)
+                else:
+                    sig = "CE" if (p9 <= p21 and e9 > e21) else ("PE" if (p9 >= p21 and e9 < e21) else None)
+                if not sig:
+                    continue
+                sl = min(x[2] for x in rows[i-5:i+1]) if sig == "CE" else max(x[1] for x in rows[i-5:i+1])
+                risk = abs(c - sl)
+                if risk <= 0 or risk / c < 0.0005:
+                    continue
+                if risk > c * 0.0025:
+                    risk = c * 0.0025
+                sl_r, res_r, end_j, l15 = -1.0, 0.0, i, False
+                for j in range(i + 1, len(rows)):
+                    if rows[j][0].date() != day:
+                        break
+                    end_j = j
+                    dtj, hj, lj, cj = rows[j][:4]
+                    lo_r = ((lj - c) if sig == "CE" else (c - hj)) / risk
+                    hi_r = ((hj - c) if sig == "CE" else (c - lj)) / risk
+                    cl_r = ((cj - c) if sig == "CE" else (c - cj)) / risk
+                    if lo_r <= sl_r:
+                        res_r = sl_r; break
+                    if 1.5 <= hi_r < 2.0 and not l15:
+                        l15 = True; sl_r = max(sl_r, 0.5)
+                    if hi_r >= 1.0:
+                        sl_r = max(sl_r, float(int(hi_r) - 1))
+                    if dtj.strftime("%H:%M") >= "15:20":
+                        res_r = cl_r; break
+                else:
+                    cj = rows[end_j][3]
+                    res_r = ((cj - c) if sig == "CE" else (c - cj)) / risk
+                pnl1 = (res_r * risk * 0.35 * lot) - ((end_j - i) * 0.15 * lot)
+                done.add(day)
+                evs.append((dt, day, pnl1))
+
+        evs.sort(key=lambda x: x[0])
+        day_cnt = {}
+        cap, add, low, net1, tk, wins = 20000.0, 0.0, 20000.0, 0.0, 0, 0
+        for dt, day, pnl1 in evs:
+            if day_cnt.get(day, 0) >= 4:
+                continue
+            day_cnt[day] = day_cnt.get(day, 0) + 1
+            tk += 1
+            if pnl1 > 55.0:
+                wins += 1
+            net1 += (pnl1 - 55.0)
+            lots = max(1, int(cap // 20000))
+            netc = (pnl1 * lots) - (55.0 + 10.0 * (lots - 1))
+            cap += netc
+            if cap < low:
+                low = cap
+            if cap < 20000.0:
+                tp = 20000.0 - cap
+                cap += tp; add += tp
+        wr = (wins * 100.0 / tk) if tk else 0.0
+        net_tot = cap - 20000.0 - add
+        return tk, wr, net1, add, low, net_tot
+
+    out = ["<b>1Y TEST: LIVE BOT vs NO 200 EMA (5m)</b>"]
+    for lbl, u200 in [("1) LIVE BOT (With 200 EMA)", True), ("2) WITHOUT 200 EMA (Only 10/50 + ADX)", False)]:
+        tk, wr, n1, add, low, nt = sim(u200)
+        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | 1L:₹{n1:+,.0f}\n20k/L: Add:₹{add:,.0f} | Low:₹{low:,.0f} | Net:₹{nt:+,.0f}")
     return "\n".join(out)
