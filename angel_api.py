@@ -438,7 +438,7 @@ def _run_1y_live_inner():
 
     all_dts = sorted({dt for (_, _, rows, _) in data.values() for (dt, _, _, _) in rows})
 
-    def sim_live(use_200):
+    def sim_live(use_200, allow_2=False):
         free_bal, add, low = 20000.0, 0.0, 20000.0
         active, done_today, cur_day = {}, set(), None
         daily_cnt, tk, skipped, wins = 0, 0, 0, 0
@@ -498,7 +498,8 @@ def _run_1y_live_inner():
             for nm, lot, cost1 in idxs:
                 if nm not in data:
                     continue
-                if nm in active or nm in done_today or daily_cnt >= 4:
+                wtag = (nm, "M" if tm < "11:00" else "A")
+                if nm in active or (wtag in done_today if allow_2 else nm in done_today) or daily_cnt >= (8 if allow_2 else 4):
                     continue
                 _, _, rows, by_dt = data[nm]
                 if dt not in by_dt:
@@ -530,7 +531,7 @@ def _run_1y_live_inner():
                 free_bal -= cost
                 daily_cnt += 1
                 tk += 1
-                done_today.add(nm)
+                done_today.add(wtag if allow_2 else nm)
                 active[nm] = {"sig": sig, "ent": c, "risk": risk, "lots": lots, "cost": cost, "ent_k": k, "sl_r": -1.0, "l15": False}
 
         for nm in list(active.keys()):
@@ -539,8 +540,8 @@ def _run_1y_live_inner():
         net = free_bal - 20000.0 - add
         return tk, skipped, wr, add, low, free_bal, net
 
-    out = ["<b>1Y REAL LIVE-MARGIN COMP (₹20k Start | Free-Cash + Skip)</b>"]
-    for lbl, u200 in [("1) LIVE BOT (With 200 EMA)", True), ("2) WITHOUT 200 EMA", False)]:
-        tk, sk, wr, add, low, fin, net = sim_live(u200)
+    out = ["<b>1Y TEST: 1/IDX/DAY vs 2/IDX/DAY (Morn+Aft)</b>"]
+    for lbl, a2 in [("1) LIVE BOT (Max 1/Idx/Day)", False), ("2) MORN + AFT (Max 2/Idx/Day)", True)]:
+        tk, sk, wr, add, low, fin, net = sim_live(True, a2)
         out.append(f"\n<b>{lbl}</b>\nT:{tk} | Skip:{sk} | Win:{wr:.0f}%\nAdd:₹{add:,.0f} | Low:₹{low:,.0f} | Final:₹{fin:,.0f}\nNet Profit: ₹{net:+,.0f}")
     return "\n".join(out)
