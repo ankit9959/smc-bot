@@ -375,7 +375,7 @@ def _run_1y_live_inner():
     if not jwt:
         return "Angel Login Failed"
     idxs = [("BANKNIFTY", 30, 6600.0), ("FINNIFTY", 60, 6900.0), ("NIFTY 50", 65, 6825.0), ("SENSEX", 20, 4400.0)]
-    end = datetime(2025, 12, 31, 15, 30, tzinfo=IST)
+    end = datetime(2026, 12, 1, 15, 30, tzinfo=IST)
     data = {}
     extra = {}
     for name, lot, cost1 in idxs:
@@ -384,9 +384,9 @@ def _run_1y_live_inner():
             continue
         exch = "BSE" if name == "SENSEX" else "NSE"
         all_rows, seen = [], set()
-        for k in range(10, 0, -1):
-            f_dt = end - timedelta(days=k * 37)
-            t_dt = end - timedelta(days=(k - 1) * 37)
+        for k in range(2, 0, -1):
+            f_dt = end - timedelta(days=k * 25)
+            t_dt = end - timedelta(days=(k - 1) * 25)
             p = {"exchange": exch, "symboltoken": tok, "interval": "FIVE_MINUTE",
                  "fromdate": f_dt.strftime("%Y-%m-%d 09:15"),
                  "todate": t_dt.strftime("%Y-%m-%d 15:30")}
@@ -593,64 +593,64 @@ def _run_1y_live_inner():
         net = free_bal - 20000.0 - add
         return tk, skipped, wr, add, low, free_bal, net, max_ls, p1, by_idx
 
-    def sim_orb(tgt_r, cap_sl=0.0):
-        tk = wins = cur_ls = max_ls = 0
-        p1 = 0.0
-        for nm, lot, cost1 in idxs:
-            if nm not in data: continue
-            rows = data[nm][2]
-            days = {}
-            for r in rows:
-                days.setdefault(r[0].date(), []).append(r)
-            for day, drows in sorted(days.items()):
-                if day.weekday() not in (0, 1, 2, 3, 4): continue
-                o_row = next((r for r in drows if r[0].hour == 9 and r[0].minute == 15), None)
-                if not o_row: continue
-                ohi, olo = o_row[1], o_row[2]
-                tr = None
-                for k, (dt, hi, lo, c) in enumerate(drows):
-                    tm = dt.strftime("%H:%M")
-                    if tm <= "09:15": continue
-                    if tr is None:
-                        if tm >= "11:30": break
-                        sig = "CE" if c > ohi else ("PE" if c < olo else None)
-                        if sig:
-                            sl = olo if sig == "CE" else ohi
-                            risk = abs(c - sl)
-                            if cap_sl > 0 and risk > c * cap_sl: risk = c * cap_sl
-                            if risk <= 0 or risk / c < 0.0005: break
-                            tr = {"sig": sig, "ent": c, "risk": risk, "ek": k, "sl_r": -1.0, "l15": False}
+    day_logs = {}
+    idx_sum = []
+    tot_p = 0.0
+    for nm, lot, _ in idxs:
+        if nm not in data: continue
+        rows = data[nm][2]
+        cl_all = [r[3] for r in rows]
+        e9 = _ema(cl_all, 9)
+        days = {}
+        for idx_r, r in enumerate(rows):
+            days.setdefault(r[0].date(), []).append((idx_r, r))
+        s_days = sorted(days.keys())
+        t_cnt = w_cnt = 0
+        p_idx = 0.0
+        for di in range(1, len(s_days)):
+            day = s_days[di]
+            if day.month != 11 or day.year != 2026: continue
+            prev_c = days[s_days[di - 1]][-1][1][3]
+            drows = days[day]
+            gap_up = drows[0][1][3] > prev_c
+            tr = None
+            for idx_r, (dt, hi, lo, c) in drows:
+                tm = dt.strftime("%H:%M")
+                if tm < "09:20": continue
+                if tr is None:
+                    if tm >= "14:30": break
+                    pc = rows[idx_r - 1][3]
+                    pe9 = e9[idx_r - 1]
+                    ce9 = e9[idx_r]
+                    if gap_up and pc >= pe9 and c < ce9:
+                        sig, sl = "PE", hi
+                    elif (not gap_up) and pc <= pe9 and c > ce9:
+                        sig, sl = "CE", lo
                     else:
-                        lo_r = ((lo - tr["ent"]) if tr["sig"] == "CE" else (tr["ent"] - hi)) / tr["risk"]
-                        hi_r = ((hi - tr["ent"]) if tr["sig"] == "CE" else (tr["ent"] - lo)) / tr["risk"]
-                        cl_r = ((c - tr["ent"]) if tr["sig"] == "CE" else (tr["ent"] - c)) / tr["risk"]
-                        ex_r = None
-                        if lo_r <= tr["sl_r"]: ex_r = tr["sl_r"]
-                        elif tgt_r > 0 and hi_r >= tgt_r: ex_r = tgt_r
-                        elif tgt_r <= 0:
-                            if 1.5 <= hi_r < 2.0 and not tr["l15"]:
-                                tr["l15"] = True; tr["sl_r"] = max(tr["sl_r"], 0.5)
-                            if hi_r >= 1.0:
-                                tr["sl_r"] = max(tr["sl_r"], float(int(hi_r) - 1))
-                        if ex_r is None and tm >= "15:20": ex_r = cl_r
-                        if ex_r is not None:
-                            bars = max(1, k - tr["ek"])
-                            pnl = (ex_r * tr["risk"] * 0.50 * lot) - (bars * 0.15 * lot) - 55.0
-                            tk += 1; p1 += pnl
-                            if pnl > 0: wins += 1; cur_ls = 0
-                            else: cur_ls += 1; max_ls = max(max_ls, cur_ls)
-                            break
-        wr = (wins * 100.0 / tk) if tk else 0.0
-        return tk, wr, max_ls, p1
+                        continue
+                    risk = abs(c - sl)
+                    if risk > c * 0.0030: risk = c * 0.0030
+                    if risk <= 0 or risk / c < 0.0005: continue
+                    tr = {"sig": sig, "ent": c, "risk": risk, "ek": idx_r}
+                else:
+                    lo_r = ((lo - tr["ent"]) if tr["sig"] == "CE" else (tr["ent"] - hi)) / tr["risk"]
+                    hi_r = ((hi - tr["ent"]) if tr["sig"] == "CE" else (tr["ent"] - lo)) / tr["risk"]
+                    cl_r = ((c - tr["ent"]) if tr["sig"] == "CE" else (tr["ent"] - c)) / tr["risk"]
+                    ex_r = -1.0 if lo_r <= -1.0 else (2.0 if hi_r >= 2.0 else (cl_r if tm >= "15:20" else None))
+                    if ex_r is not None:
+                        bars = max(1, idx_r - tr["ek"])
+                        pnl = (ex_r * tr["risk"] * 0.40 * lot) - (bars * 0.15 * lot) - 55.0
+                        t_cnt += 1; p_idx += pnl; tot_p += pnl
+                        if pnl > 0: w_cnt += 1
+                        tag = f"{nm[:2]}({tr['sig']} {ex_r:+.1f}R ₹{pnl:+,.0f})"
+                        day_logs.setdefault(day, []).append(tag)
+                        break
+        wp = (w_cnt * 100.0 / t_cnt) if t_cnt else 0.0
+        idx_sum.append(f"{nm}: T:{t_cnt} | W:{wp:.0f}% | 1L:₹{p_idx:+,.0f}")
 
-    out = ["<b>YEAR 2025: 5-MIN ORB TEST (ATM | 1 Lot)</b>"]
-    for lbl, tr_v, cs in [
-        ("1) ORB 1:1 Target (Full SL)", 1.0, 0.0),
-        ("2) ORB 1:1.5 Target (Full SL)", 1.5, 0.0),
-        ("3) ORB 1:2 Target (Full SL)", 2.0, 0.0),
-        ("4) ORB 1:2 Target (0.25% Cap)", 2.0, 0.0025),
-        ("5) ORB Trailing (1:1 BE + 2R+)", 0.0, 0.0025),
-    ]:
-        tk, wr, mls, p1 = sim_orb(tr_v, cs)
-        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | 1L:₹{p1:+,.0f}")
+    out = [f"<b>NOV 2026: GAP + 9 EMA (1:2 Target)</b>", f"<b>Total 1-Lot: ₹{tot_p:+,.0f}</b>"]
+    out.extend(idx_sum)
+    out.append("\n<b>Day-by-Day:</b>")
+    for d in sorted(day_logs.keys()):
+        out.append(f"{d.strftime('%dNov')}: " + " | ".join(day_logs[d]))
     return "\n".join(out)
