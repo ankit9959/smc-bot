@@ -160,7 +160,7 @@ def find_option_by_price(idx_name, atm, step, opt_type, min_p, max_p):
 
     mid = (min_p + max_p) / 2.0
     cands = []
-    for k in range(0, 48):
+    for k in range(-5, 45):
         st = atm + k * step if opt_type == "CE" else atm - k * step
         if st in by_str:
             sym, tok, lot = by_str[st]
@@ -187,7 +187,7 @@ def find_option_by_price(idx_name, atm, step, opt_type, min_p, max_p):
         except Exception: pass
     return None, None, None, None
 
-    for k in range(0, 11):
+    for k in range(-5, 11):
         st = atm + k * step if opt_type == "CE" else atm - k * step
         if st not in by_str: continue
         sym, tok, lot = by_str[st]
