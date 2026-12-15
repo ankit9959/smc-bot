@@ -375,7 +375,7 @@ def _run_1y_live_inner():
     if not jwt:
         return "Angel Login Failed"
     idxs = [("BANKNIFTY", 30, 6600.0), ("FINNIFTY", 60, 6900.0), ("NIFTY 50", 65, 6825.0), ("SENSEX", 20, 4400.0)]
-    end = datetime.now(IST)
+    end = datetime(2024, 12, 31, 15, 30, tzinfo=IST)
     data = {}
     extra = {}
     for name, lot, cost1 in idxs:
@@ -384,9 +384,9 @@ def _run_1y_live_inner():
             continue
         exch = "BSE" if name == "SENSEX" else "NSE"
         all_rows, seen = [], set()
-        for k in range(9, 0, -1):
-            f_dt = end - timedelta(days=k * 40)
-            t_dt = end - timedelta(days=(k - 1) * 40)
+        for k in range(10, 0, -1):
+            f_dt = end - timedelta(days=k * 37)
+            t_dt = end - timedelta(days=(k - 1) * 37)
             p = {"exchange": exch, "symboltoken": tok, "interval": "FIVE_MINUTE",
                  "fromdate": f_dt.strftime("%Y-%m-%d 09:15"),
                  "todate": t_dt.strftime("%Y-%m-%d 15:30")}
@@ -593,72 +593,14 @@ def _run_1y_live_inner():
         net = free_bal - 20000.0 - add
         return tk, skipped, wr, add, low, free_bal, net, max_ls, p1, by_idx
 
-    m_pnl = {}
-    idx_sum = []
-    tot_p = 0.0
-    for nm, lot, _ in idxs:
-        if nm not in data: continue
-        rows = data[nm][2]
-        cl_all = [r[3] for r in rows]
-        e9 = _ema(cl_all, 9)
-        days = {}
-        for idx_r, r in enumerate(rows):
-            days.setdefault(r[0].date(), []).append((idx_r, r))
-        s_days = sorted(days.keys())
-        t_cnt = w_cnt = 0
-        p_idx = 0.0
-        for di in range(1, len(s_days)):
-            day = s_days[di]
-            prev_c = days[s_days[di - 1]][-1][1][3]
-            drows = days[day]
-            gap_up = drows[0][1][3] > prev_c
-            tr = None
-            for idx_r, (dt, hi, lo, c) in drows:
-                tm = dt.strftime("%H:%M")
-                if tm < "09:20": continue
-                if tr is None:
-                    if tm >= "14:30": break
-                    pc = rows[idx_r - 1][3]
-                    pe9, ce9 = e9[idx_r - 1], e9[idx_r]
-                    if gap_up and pc >= pe9 and c < ce9:
-                        sig, sl = "PE", hi
-                    elif (not gap_up) and pc <= pe9 and c > ce9:
-                        sig, sl = "CE", lo
-                    else:
-                        continue
-                    risk = abs(c - sl)
-                    if risk <= 0 or risk / c < 0.0005: continue
-                    tr = {"sig": sig, "ent": c, "risk": risk, "ek": idx_r, "sl_r": -1.0}
-                else:
-                    lo_r = ((lo - tr["ent"]) if tr["sig"] == "CE" else (tr["ent"] - hi)) / tr["risk"]
-                    hi_r = ((hi - tr["ent"]) if tr["sig"] == "CE" else (tr["ent"] - lo)) / tr["risk"]
-                    cl_r = ((c - tr["ent"]) if tr["sig"] == "CE" else (tr["ent"] - c)) / tr["risk"]
-                    ex_r = None
-                    if lo_r <= tr["sl_r"]:
-                        ex_r = tr["sl_r"]
-                    else:
-                        if hi_r >= 2.0:
-                            tr["sl_r"] = max(tr["sl_r"], float(int(hi_r) - 1))
-                        if tm >= "15:20":
-                            ex_r = cl_r
-                    if ex_r is not None:
-                        bars = max(1, idx_r - tr["ek"])
-                        pnl = (ex_r * tr["risk"] * 0.40 * lot) - (bars * 0.15 * lot) - 55.0
-                        t_cnt += 1; p_idx += pnl; tot_p += pnl
-                        if pnl > 0: w_cnt += 1
-                        ym = (day.year, day.month)
-                        m_pnl.setdefault(ym, {})[nm] = m_pnl.get(ym, {}).get(nm, 0.0) + pnl
-                        break
-        wp = (w_cnt * 100.0 / t_cnt) if t_cnt else 0.0
-        idx_sum.append(f"{nm}: T:{t_cnt} | W:{wp:.0f}% | 1L:₹{p_idx:+,.0f}")
-
-    out = ["<b>1Y MONTH-BY-MONTH: GAP + 9 EMA (1:2->1:1 Trail)</b>", f"<b>Total 1-Lot: ₹{tot_p:+,.0f}</b>"]
-    out.extend(idx_sum)
-    out.append("\n<b>Month-by-Month (1 Lot):</b>")
-    for y, m in sorted(m_pnl.keys()):
-        md = m_pnl[(y, m)]
-        lbl = datetime(y, m, 1).strftime("%b%y")
-        mtot = sum(md.values())
-        parts = " | ".join(f"{k[:2]}:{md.get(k,0):+,.0f}" for k, _, _ in idxs)
-        out.append(f"<b>{lbl}</b>: {parts} | <b>Tot:₹{mtot:+,.0f}</b>")
+    wl = [("09:20", "10:30"), ("13:30", "14:30")]
+    rngs = [f"{nm[:2]}:{r[2][0][0].strftime('%d%b%y')}-{r[2][-1][0].strftime('%d%b%y')}({len(r[2])})" for nm, r in data.items()]
+    out = ["<b>YEAR 2024 BACKTEST (LIVE RULES)</b>", " | ".join(rngs)]
+    for lbl, grp, ma in [
+        ("1) ALL 4 (ADX>=14)", None, 14.0),
+        ("2) ALL 4 (ADX>=18)", None, 18.0),
+        ("3) NO BANKNIFTY (ADX>=14)", ("FINNIFTY", "NIFTY 50", "SENSEX"), 14.0),
+    ]:
+        tk, sk, wr, add, low, fin, net, mls, p1, _ = sim_live(wl, min_adx=ma, only_nm=grp)
+        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | Add:₹{add:,.0f}\n1L:₹{p1:+,.0f} | Comp:₹{net:+,.0f}")
     return "\n".join(out)
