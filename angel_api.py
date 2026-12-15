@@ -459,7 +459,7 @@ def _run_1y_live_inner():
 
     all_dts = sorted({dt for (_, _, rows, _) in data.values() for (dt, _, _, _) in rows})
 
-    def sim_live(wins_list, use_200=True, allow_2=False, min_adx=18.0, only_nm=None, use_15m=False, use_pd=False, sl_cap=0.0025, use_be1=True, fix_tgt=0.0, ema_pair="10_50"):
+    def sim_live(wins_list, use_200=True, allow_2=False, min_adx=18.0, only_nm=None, use_15m=False, use_pd=False, sl_cap=0.0025, use_be1=True, fix_tgt=0.0, ema_pair="10_50", rev=False):
         free_bal, add, low = 20000.0, 0.0, 20000.0
         active, done_today, cur_day = {}, set(), None
         daily_cnt, tk, skipped, wins, cur_ls, max_ls, p1 = 0, 0, 0, 0, 0, 0, 0.0
@@ -560,6 +560,8 @@ def _run_1y_live_inner():
                     sig = "CE" if (pf <= ps and f > s) else ("PE" if (pf >= ps and f < s) else None)
                 if not sig:
                     continue
+                if rev:
+                    sig = 'PE' if sig == 'CE' else 'CE'
                 if use_15m:
                     t15 = extra[nm][1].get(dt, 0)
                     if (sig == "CE" and t15 != 1) or (sig == "PE" and t15 != -1):
@@ -676,14 +678,13 @@ def _run_1y_live_inner():
                             break
         wr = (wins * 100.0 / tk) if tk else 0.0
         return tk, wr, max_ls, p1
-
-    out = ["<b>YEAR 2025: REVERSAL STRATEGIES (1 Lot)</b>"]
-    for lbl, md in [
-        ("1) RSI (30/70) Reversal", "RSI"),
-        ("2) Bollinger Band Reversal", "BB"),
-        ("3) PDH/PDL Fakeout Reversal", "PD_REV"),
-        ("4) Morning Spike Exhaustion", "EXH"),
+    wl = [("09:20", "10:30"), ("13:30", "14:30")]
+    out = ["<b>YEAR 2025: NORMAL vs REVERSE LIVE (1 Lot)</b>"]
+    for lbl, rv, ft in [
+        ("1) NORMAL LIVE (ADX>=14 | Trail)", False, 0.0),
+        ("2) REVERSE LIVE (CE<->PE | Trail)", True, 0.0),
+        ("3) REVERSE LIVE (CE<->PE | 1:1 Fixed)", True, 1.0),
     ]:
-        tk, wr, mls, p1 = run_rev(md)
-        out.append(f"<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | 1L:₹{p1:+,.0f}")
+        tk, wr, mls, p1 = sim_live(wl, min_adx=14.0, rev=rv, fix_tgt=ft)
+        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | 1L:₹{p1:+,.0f}")
     return "\n".join(out)
