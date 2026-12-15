@@ -460,9 +460,9 @@ def _run_1y_live_inner():
 
     all_dts = sorted({dt for (_, _, rows, _) in data.values() for (dt, _, _, _) in rows})
 
-    def sim_live(wins_list, use_200=True, allow_2=False, min_adx=18.0, only_nm=None, use_15m=False, use_pd=False, sl_cap=0.0025, use_be1=True, fix_tgt=0.0, ema_pair="10_50", rev=False):
+    def sim_live(wins_list, use_200=True, allow_2=False, min_adx=18.0, only_nm=None, use_15m=False, use_pd=False, sl_cap=0.0025, use_be1=True, fix_tgt=0.0, ema_pair="10_50", rev=False, skip_1st=False):
         free_bal, add, low = 20000.0, 0.0, 20000.0
-        active, done_today, cur_day = {}, set(), None
+        active, done_today, cur_day, seen_1st = {}, set(), None, set()
         daily_cnt, tk, skipped, wins, cur_ls, max_ls, p1 = 0, 0, 0, 0, 0, 0, 0.0
         by_idx = {x[0]: [0, 0, 0, 0, 0.0] for x in idxs}
 
@@ -561,6 +561,10 @@ def _run_1y_live_inner():
                     sig = "CE" if (pf <= ps and f > s) else ("PE" if (pf >= ps and f < s) else None)
                 if not sig:
                     continue
+                orig_sig = sig
+                if skip_1st and (day, nm) not in seen_1st:
+                    seen_1st.add((day, nm))
+                    continue
                 if rev:
                     sig = 'PE' if sig == 'CE' else 'CE'
                 if use_15m:
@@ -573,7 +577,7 @@ def _run_1y_live_inner():
                         continue
                     if sig == "PE" and pdl and (0 <= (c - pdl) / c <= 0.0015):
                         continue
-                sl = min(rows[x][2] for x in range(k-5, k+1)) if sig == "CE" else max(rows[x][1] for x in range(k-5, k+1))
+                sl = min(rows[x][2] for x in range(k-5, k+1)) if orig_sig == "CE" else max(rows[x][1] for x in range(k-5, k+1))
                 risk = abs(c - sl)
                 if risk <= 0 or risk / c < 0.0005:
                     continue
@@ -680,11 +684,13 @@ def _run_1y_live_inner():
         wr = (wins * 100.0 / tk) if tk else 0.0
         return tk, wr, max_ls, p1
     wl = [("09:20", "10:30"), ("13:30", "14:30")]
-    out = ["<b>YEAR 2025: NORMAL vs REVERSE LIVE (1 Lot)</b>"]
-    for lbl, rv, ft in [
-        ("2) REVERSE LIVE (CE-PE | Trail)", True, 0.0),
-        ("3) REVERSE LIVE (CE-PE | 1:1 Fixed)", True, 1.0),
+    out = ["<b>YEAR 2025: REVERSE (FULL) &amp; 2ND ENTRY (1 Lot)</b>"]
+    for lbl, rv, s1, ft in [
+        ("1) REVERSE FULL (Trail)", True, False, 0.0),
+        ("2) REVERSE FULL (1:1 Fixed)", True, False, 1.0),
+        ("3) 2ND ENTRY ONLY (Normal)", False, True, 0.0),
+        ("4) 2ND ENTRY ONLY (Reverse)", True, True, 0.0),
     ]:
-        tk, sk, wr, add, low, fin, net, mls, p1, _ = sim_live(wl, min_adx=14.0, rev=rv, fix_tgt=ft)
+        tk, sk, wr, add, low, fin, net, mls, p1, _ = sim_live(wl, min_adx=14.0, rev=rv, skip_1st=s1, fix_tgt=ft)
         out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | 1L:₹{p1:+,.0f}")
     return "\n".join(out)
