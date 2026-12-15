@@ -744,7 +744,7 @@ def _run_1y_live_inner():
         return False
     def is_exp3_all(nm, dt, day, wd):
         return is_exp3(nm, dt, day, wd) or (nm in ("BANKNIFTY", "FINNIFTY") and dt.day >= 22)
-    ndays = len({d.date() for d in all_dts if d.year == 2025}); out = [f"<b>YEAR 2025 ({ndays} Days): EXPIRY &amp; WEEKDAYS</b>"]
+    ni_r = data["NIFTY 50"][2]; ndays = len({d.date() for d in all_dts if d.year == 2025}); out = [f"<b>YEAR 2025 ({ndays} Days | NI:{len(ni_r)}c {ni_r[0][0].strftime('%m-%d')}..{ni_r[-1][0].strftime('%m-%d')})</b>"]
     for lbl, fn in [
         ("1) ONLY EXPIRY DAY (NI+SX)", is_exp0),
         ("2) EXPIRY + 2 DAYS BEFORE (NI+SX)", is_exp3),
