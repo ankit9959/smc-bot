@@ -442,6 +442,7 @@ def _run_1y_live_inner():
         free_bal, add, low = 20000.0, 0.0, 20000.0
         active, done_today, cur_day = {}, set(), None
         daily_cnt, tk, skipped, wins, cur_ls, max_ls, p1 = 0, 0, 0, 0, 0, 0, 0.0
+        by_idx = {x[0]: [0, 0, 0, 0, 0.0] for x in idxs}
 
         for dt in all_dts:
             day = dt.date()
@@ -479,7 +480,11 @@ def _run_1y_live_inner():
                     bars = max(1, k - tr["ent_k"])
                     qty = tr["lots"] * lot
                     pnl = (ex_r * tr["risk"] * 0.35 * qty) - (bars * 0.15 * qty) - (55.0 + 10.0 * (tr["lots"] - 1))
-                    p1 += (ex_r * tr["risk"] * 0.35 * lot) - (bars * 0.15 * lot) - 55.0
+                    pnl1 = (ex_r * tr["risk"] * 0.35 * lot) - (bars * 0.15 * lot) - 55.0
+                    p1 += pnl1
+                    bi = by_idx[nm]; bi[0] += 1; bi[4] += pnl1
+                    if pnl1 > 0: bi[1] += 1; bi[2] = 0
+                    else: bi[2] += 1; bi[3] = max(bi[3], bi[2])
                     if pnl > 0:
                         wins += 1
                         cur_ls = 0
@@ -544,11 +549,13 @@ def _run_1y_live_inner():
             free_bal += active.pop(nm)["cost"]
         wr = (wins * 100.0 / tk) if tk else 0.0
         net = free_bal - 20000.0 - add
-        return tk, skipped, wr, add, low, free_bal, net, max_ls, p1
+        return tk, skipped, wr, add, low, free_bal, net, max_ls, p1, by_idx
 
     wl = [("09:20", "10:30"), ("13:30", "14:30")]
-    out = ["<b>1Y TEST: ALL ADX LEVELS (0 to 25)</b>"]
-    for ma in [0, 12, 14, 15, 16, 17, 18, 20, 22, 25]:
-        tk, sk, wr, add, low, fin, net, mls, p1 = sim_live(wl, min_adx=float(ma))
-        out.append(f"<b>ADX>={ma}</b> | T:{tk} | W:{wr:.0f}% | MaxSL:{mls} | Add:₹{add:,.0f} | 1L:₹{p1:+,.0f} | C:₹{net:+,.0f}")
+    tk, sk, wr, add, low, fin, net, mls, p1, bi = sim_live(wl, min_adx=14.0)
+    out = [f"<b>1Y INDEX-WISE REPORT (ADX>=14 | 1 Lot)</b>\nTotal T:{tk} | Win:{wr:.0f}% | 1L:₹{p1:+,.0f} | Comp:₹{net:+,.0f}\n"]
+    for nm, (t, w, _, m, np) in bi.items():
+        sl_cnt = t - w
+        w_pct = (w * 100.0 / t) if t else 0.0
+        out.append(f"<b>{nm}</b>\nT:{t} | Win:{w} ({w_pct:.0f}%) | SL:{sl_cnt} | MaxSL:{m} | 1L:₹{np:+,.0f}")
     return "\n".join(out)
