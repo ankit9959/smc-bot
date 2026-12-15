@@ -582,12 +582,13 @@ def _run_1y_live_inner():
         return tk, skipped, wr, add, low, free_bal, net, max_ls, p1, by_idx
 
     wl = [("09:20", "10:30"), ("13:30", "14:30")]
-    out = ["<b>YEAR 2025 BACKTEST (₹20k Start)</b>"]
-    for lbl, grp, ma in [
-        ("1) ALL 4 (ADX>=14)", None, 14.0),
-        ("2) ALL 4 (ADX>=18)", None, 18.0),
-        ("3) NO BANKNIFTY (ADX>=14)", ("FINNIFTY", "NIFTY 50", "SENSEX"), 14.0),
-    ]:
-        tk, sk, wr, add, low, fin, net, mls, p1, _ = sim_live(wl, min_adx=ma, only_nm=grp)
-        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | Add:₹{add:,.0f}\n1L:₹{p1:+,.0f} | Comp:₹{net:+,.0f}")
+    tk, sk, wr, add, low, fin, net, mls, p1, bi = sim_live(wl, min_adx=14.0)
+    rngs = []
+    for nm, (_, _, rows, _) in data.items():
+        rngs.append(f"{nm[:2]}:{rows[0][0].strftime('%d%b%y')}-{rows[-1][0].strftime('%d%b%y')}({len(rows)})")
+    out = ["<b>2025 VERIFY (ADX>=14)</b>", " | ".join(rngs)]
+    out.append(f"Total T:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | 1L:₹{p1:+,.0f}")
+    for nm, (t, w, _, m, np) in bi.items():
+        wp = (w * 100.0 / t) if t else 0.0
+        out.append(f"{nm}: T:{t} | W:{wp:.0f}% | MaxSL:{m} | 1L:₹{np:+,.0f}")
     return "\n".join(out)
