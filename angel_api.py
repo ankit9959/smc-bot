@@ -686,15 +686,8 @@ def _run_1y_live_inner():
         wr = (wins * 100.0 / tk) if tk else 0.0
         return tk, wr, max_ls, p1
     wl = [("09:20", "10:30"), ("13:30", "14:30")]
-    out = ["<b>YEAR 2025: 2ND &amp; 3RD ENTRY (1 Lot)</b>"]
-    for title, sn, rv in [
-        ("2ND ENTRY - REVERSE", 1, True),
-        ("2ND ENTRY - NORMAL", 1, False),
-        ("3RD ENTRY - REVERSE", 2, True),
-        ("3RD ENTRY - NORMAL", 2, False),
-    ]:
-        out.append(f"\n<b>-- {title} --</b>")
-        for adx_v in [0.0, 14.0, 18.0]:
-            tk, sk, wr, add, low, fin, net, mls, p1, _ = sim_live(wl, min_adx=adx_v, rev=rv, skip_n=sn, fix_tgt=0.0)
-            out.append(f"ADX {adx_v:.0f}+ | T:{tk} | W:{wr:.0f}% | MaxSL:{mls} | 1L:₹{p1:+,.0f}")
+    out = ["<b>YEAR 2025: 2ND ENTRY REVERSE (1L + ₹20k Comp)</b>"]
+    for adx_v in [0.0, 14.0, 18.0]:
+        tk, sk, wr, add, low, fin, net, mls, p1, _ = sim_live(wl, min_adx=adx_v, rev=True, skip_n=1, fix_tgt=0.0)
+        out.append(f"\n<b>ADX {adx_v:.0f}+</b> | T:{tk} | W:{wr:.0f}% | MaxSL:{mls}\n1L:₹{p1:+,.0f} | Comp:₹{net:+,.0f} (Add:₹{add:,.0f})")
     return "\n".join(out)
