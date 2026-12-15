@@ -438,7 +438,7 @@ def _run_1y_live_inner():
 
     all_dts = sorted({dt for (_, _, rows, _) in data.values() for (dt, _, _, _) in rows})
 
-    def sim_live(wins_list, use_200=True, allow_2=False, min_adx=18.0):
+    def sim_live(wins_list, use_200=True, allow_2=False, min_adx=18.0, only_nm=None):
         free_bal, add, low = 20000.0, 0.0, 20000.0
         active, done_today, cur_day = {}, set(), None
         daily_cnt, tk, skipped, wins, cur_ls, max_ls, p1 = 0, 0, 0, 0, 0, 0, 0.0
@@ -507,6 +507,7 @@ def _run_1y_live_inner():
             if not any(s <= tm < e for s, e in wins_list):
                 continue
             for nm, lot, cost1 in idxs:
+                if only_nm and nm != only_nm: continue
                 if nm not in data:
                     continue
                 wtag = (nm, "M" if tm < "11:00" else "A")
@@ -552,10 +553,8 @@ def _run_1y_live_inner():
         return tk, skipped, wr, add, low, free_bal, net, max_ls, p1, by_idx
 
     wl = [("09:20", "10:30"), ("13:30", "14:30")]
-    tk, sk, wr, add, low, fin, net, mls, p1, bi = sim_live(wl, min_adx=14.0)
-    out = [f"<b>1Y INDEX-WISE REPORT (ADX>=14 | 1 Lot)</b>\nTotal T:{tk} | Win:{wr:.0f}% | 1L:₹{p1:+,.0f} | Comp:₹{net:+,.0f}\n"]
-    for nm, (t, w, _, m, np) in bi.items():
-        sl_cnt = t - w
-        w_pct = (w * 100.0 / t) if t else 0.0
-        out.append(f"<b>{nm}</b>\nT:{t} | Win:{w} ({w_pct:.0f}%) | SL:{sl_cnt} | MaxSL:{m} | 1L:₹{np:+,.0f}")
+    out = ["<b>1Y COMPOUNDING REPORT (₹20k Start | ADX>=14)</b>"]
+    for lbl, onm in [("ALL 4 INDICES", None), ("BANKNIFTY", "BANKNIFTY"), ("FINNIFTY", "FINNIFTY"), ("NIFTY 50", "NIFTY 50"), ("SENSEX", "SENSEX")]:
+        tk, sk, wr, add, low, fin, net, mls, p1, _ = sim_live(wl, min_adx=14.0, only_nm=onm)
+        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls}\nAdd:₹{add:,.0f} | Low:₹{low:,.0f} | Final:₹{fin:,.0f}\nNet Profit: ₹{net:+,.0f}")
     return "\n".join(out)
