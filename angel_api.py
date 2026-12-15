@@ -377,6 +377,7 @@ def _run_1y_live_inner():
     idxs = [("BANKNIFTY", 30, 6600.0), ("FINNIFTY", 60, 6900.0), ("NIFTY 50", 65, 6825.0), ("SENSEX", 20, 4400.0)]
     end = datetime.now(IST)
     data = {}
+    extra = {}
     for name, lot, cost1 in idxs:
         tok = IDX_TOKS.get(name)
         if not tok:
@@ -435,10 +436,28 @@ def _run_1y_live_inner():
         for k in range(len(all_rows)):
             by_dt[all_rows[k][0]] = (k, all_rows[k][1], all_rows[k][2], all_rows[k][3], e10[k], e50[k], e200[k], adx_arr[k])
         data[name] = (lot, cost1, all_rows, by_dt)
+        d_hl, b15 = {}, []
+        for dt0, h0, l0, c0 in all_rows:
+            d0 = dt0.date()
+            if d0 not in d_hl: d_hl[d0] = [h0, l0]
+            else: d_hl[d0][0] = max(d_hl[d0][0], h0); d_hl[d0][1] = min(d_hl[d0][1], l0)
+            b_dt = dt0.replace(minute=(dt0.minute // 15) * 15, second=0, microsecond=0)
+            if not b15 or b15[-1][0] != b_dt: b15.append([b_dt, c0])
+            else: b15[-1][1] = c0
+        s_days = sorted(d_hl.keys())
+        pd_map = {s_days[x]: tuple(d_hl[s_days[x - 1]]) for x in range(1, len(s_days))}
+        c15 = [z[1] for z in b15]
+        e10_15, e50_15 = _ema(c15, 10), _ema(c15, 50)
+        tr15_map, p15 = {}, -1
+        for dt0, _, _, _ in all_rows:
+            while p15 + 1 < len(b15) and b15[p15 + 1][0] + timedelta(minutes=10) <= dt0:
+                p15 += 1
+            tr15_map[dt0] = (1 if e10_15[p15] > e50_15[p15] else -1) if p15 >= 50 else 0
+        extra[name] = (pd_map, tr15_map)
 
     all_dts = sorted({dt for (_, _, rows, _) in data.values() for (dt, _, _, _) in rows})
 
-    def sim_live(wins_list, use_200=True, allow_2=False, min_adx=18.0, only_nm=None):
+    def sim_live(wins_list, use_200=True, allow_2=False, min_adx=18.0, only_nm=None, use_15m=False, use_pd=False):
         free_bal, add, low = 20000.0, 0.0, 20000.0
         active, done_today, cur_day = {}, set(), None
         daily_cnt, tk, skipped, wins, cur_ls, max_ls, p1 = 0, 0, 0, 0, 0, 0, 0.0
@@ -529,6 +548,16 @@ def _run_1y_live_inner():
                     sig = "CE" if (pe10 <= pe50 and e10 > e50) else ("PE" if (pe10 >= pe50 and e10 < e50) else None)
                 if not sig:
                     continue
+                if use_15m:
+                    t15 = extra[nm][1].get(dt, 0)
+                    if (sig == "CE" and t15 != 1) or (sig == "PE" and t15 != -1):
+                        continue
+                if use_pd:
+                    pdh, pdl = extra[nm][0].get(day, (None, None))
+                    if sig == "CE" and pdh and (0 <= (pdh - c) / c <= 0.0015):
+                        continue
+                    if sig == "PE" and pdl and (0 <= (c - pdl) / c <= 0.0015):
+                        continue
                 sl = min(rows[x][2] for x in range(k-5, k+1)) if sig == "CE" else max(rows[x][1] for x in range(k-5, k+1))
                 risk = abs(c - sl)
                 if risk <= 0 or risk / c < 0.0005:
@@ -553,13 +582,15 @@ def _run_1y_live_inner():
         return tk, skipped, wr, add, low, free_bal, net, max_ls, p1, by_idx
 
     wl = [("09:20", "10:30"), ("13:30", "14:30")]
-    out = ["<b>1Y COMBO TEST (₹20k Start | ADX>=14)</b>"]
-    combos = [
-        ("1) ALL 4 INDICES", None),
-        ("2) NO BANKNIFTY (NI+SE+FI)", ("FINNIFTY", "NIFTY 50", "SENSEX")),
-        ("3) ONLY NIFTY + SENSEX", ("NIFTY 50", "SENSEX")),
+    out = ["<b>1Y FILTER TEST (ADX>=14 | ₹20k Start)</b>"]
+    tests = [
+        ("1) BASE (All 4)", None, False, False),
+        ("2) NO BANKNIFTY (NI+SE+FI)", ("FINNIFTY", "NIFTY 50", "SENSEX"), False, False),
+        ("3) + 15m TREND (All 4)", None, True, False),
+        ("4) + PDH/PDL S/R (All 4)", None, False, True),
+        ("5) 15m + PDH/PDL + NO BN", ("FINNIFTY", "NIFTY 50", "SENSEX"), True, True),
     ]
-    for lbl, grp in combos:
-        tk, sk, wr, add, low, fin, net, mls, p1, _ = sim_live(wl, min_adx=14.0, only_nm=grp)
-        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls}\nAdd:₹{add:,.0f} | Low:₹{low:,.0f} | 1L:₹{p1:+,.0f}\nNet Profit: ₹{net:+,.0f}")
+    for lbl, grp, u15, upd in tests:
+        tk, sk, wr, add, low, fin, net, mls, p1, _ = sim_live(wl, min_adx=14.0, only_nm=grp, use_15m=u15, use_pd=upd)
+        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | Add:₹{add:,.0f}\n1L:₹{p1:+,.0f} | Comp:₹{net:+,.0f}")
     return "\n".join(out)
