@@ -441,7 +441,7 @@ def _run_1y_live_inner():
     def sim_live(use_200, allow_2=False):
         free_bal, add, low = 20000.0, 0.0, 20000.0
         active, done_today, cur_day = {}, set(), None
-        daily_cnt, tk, skipped, wins = 0, 0, 0, 0
+        daily_cnt, tk, skipped, wins, cur_ls, max_ls = 0, 0, 0, 0, 0, 0
 
         for dt in all_dts:
             day = dt.date()
@@ -481,6 +481,11 @@ def _run_1y_live_inner():
                     pnl = (ex_r * tr["risk"] * 0.35 * qty) - (bars * 0.15 * qty) - (55.0 + 10.0 * (tr["lots"] - 1))
                     if pnl > 0:
                         wins += 1
+                        cur_ls = 0
+                    else:
+                        cur_ls += 1
+                        if cur_ls > max_ls:
+                            max_ls = cur_ls
                     free_bal += tr["cost"] + pnl
                     active.pop(nm)
                     eq = free_bal + sum(v["cost"] for v in active.values())
@@ -538,10 +543,10 @@ def _run_1y_live_inner():
             free_bal += active.pop(nm)["cost"]
         wr = (wins * 100.0 / tk) if tk else 0.0
         net = free_bal - 20000.0 - add
-        return tk, skipped, wr, add, low, free_bal, net
+        return tk, skipped, wr, add, low, free_bal, net, max_ls
 
     out = ["<b>1Y TEST: 1/IDX/DAY vs 2/IDX/DAY (Morn+Aft)</b>"]
     for lbl, a2 in [("1) LIVE BOT (Max 1/Idx/Day)", False), ("2) MORN + AFT (Max 2/Idx/Day)", True)]:
-        tk, sk, wr, add, low, fin, net = sim_live(True, a2)
-        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Skip:{sk} | Win:{wr:.0f}%\nAdd:₹{add:,.0f} | Low:₹{low:,.0f} | Final:₹{fin:,.0f}\nNet Profit: ₹{net:+,.0f}")
+        tk, sk, wr, add, low, fin, net, mls = sim_live(True, a2)
+        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Skip:{sk} | Win:{wr:.0f}% | Max SL Streak:{mls}\nAdd:₹{add:,.0f} | Low:₹{low:,.0f} | Final:₹{fin:,.0f}\nNet Profit: ₹{net:+,.0f}")
     return "\n".join(out)
