@@ -593,65 +593,72 @@ def _run_1y_live_inner():
         net = free_bal - 20000.0 - add
         return tk, skipped, wr, add, low, free_bal, net, max_ls, p1, by_idx
 
-    def run_strat(mode):
+    def run_pa(mode):
         tk = wins = cur_ls = max_ls = 0
         p1 = 0.0
         for nm, lot, _ in idxs:
             if nm not in data: continue
             rows = data[nm][2]
             cl = [r[3] for r in rows]
-            e10, e50, e200 = _ema(cl, 10), _ema(cl, 50), _ema(cl, 200)
-            # ATR(10) & Supertrend(10,3)
-            st_dir = [0] * len(rows)
-            atr10 = 0.0
-            ub = lb = 0.0
-            for k in range(1, len(rows)):
-                h, l, c = rows[k][1], rows[k][2], rows[k][3]
-                pc = rows[k - 1][3]
-                tr = max(h - l, abs(h - pc), abs(l - pc))
-                atr10 = (atr10 * 9 + tr) / 10.0 if k > 1 else tr
-                hl2 = (h + l) / 2.0
-                b_ub, b_lb = hl2 + 3.0 * atr10, hl2 - 3.0 * atr10
-                ub = b_ub if (b_ub < ub or pc > ub) else ub
-                lb = b_lb if (b_lb > lb or pc < lb) else lb
-                if k < 10: st_dir[k] = 1
-                elif st_dir[k - 1] == 1: st_dir[k] = -1 if c < lb else 1
-                else: st_dir[k] = 1 if c > ub else -1
-
+            e200 = _ema(cl, 200)
+            # Detect 3-bar pivot highs/lows (zero lookahead: confirmed 3 bars later)
+            piv_h, piv_l = [], []
             days = {}
             for ir, r in enumerate(rows):
                 days.setdefault(r[0].date(), []).append((ir, r))
             sd = sorted(days.keys())
+            # Precompute confirmed pivots per index
+            ph_at = [None] * len(rows)
+            pl_at = [None] * len(rows)
+            for k in range(6, len(rows)):
+                j = k - 3
+                if rows[j][1] == max(rows[x][1] for x in range(j - 3, j + 4)):
+                    piv_h.append((j, rows[j][1]))
+                if rows[j][2] == min(rows[x][2] for x in range(j - 3, j + 4)):
+                    piv_l.append((j, rows[j][2]))
+                ph_at[k] = piv_h[-2:] if len(piv_h) >= 2 else None
+                pl_at[k] = piv_l[-2:] if len(piv_l) >= 2 else None
+
             for x in range(1, len(sd)):
                 day = sd[x]
                 if day.year != 2025: continue
-                p_rows = [r[1] for r in days[sd[x - 1]]]
-                pdh = max(r[1] for r in p_rows)
-                pdl = min(r[2] for r in p_rows)
                 drows = days[day]
-                h1 = [r[1] for r in drows if "09:15" <= r[1][0].strftime("%H:%M") < "10:15"]
-                h1_hi = max(r[1] for r in h1) if h1 else None
-                h1_lo = min(r[2] for r in h1) if h1 else None
                 tr = None
                 for ir, (dt, hi, lo, c) in drows:
                     if ir < 200: continue
                     tm = dt.strftime("%H:%M")
                     if tr is None:
-                        if mode == "PDHL" and ("09:20" <= tm < "13:30"):
-                            pc = rows[ir - 1][3]
-                            sig = "CE" if (pc <= pdh and c > pdh) else ("PE" if (pc >= pdl and c < pdl) else None)
-                        elif mode == "ORB1H" and h1_hi and ("10:15" <= tm < "14:00"):
-                            pc = rows[ir - 1][3]
-                            sig = "CE" if (pc <= h1_hi and c > h1_hi) else ("PE" if (pc >= h1_lo and c < h1_lo) else None)
-                        elif mode == "PULL" and (("09:20" <= tm < "10:30") or ("13:30" <= tm < "14:30")):
-                            pc = rows[ir - 1][3]
-                            sig = "CE" if (c > e200[ir] and e10[ir] > e50[ir] and pc <= e10[ir - 1] and c > e10[ir]) else ("PE" if (c < e200[ir] and e10[ir] < e50[ir] and pc >= e10[ir - 1] and c < e10[ir]) else None)
-                        elif mode == "ST" and (("09:20" <= tm < "10:30") or ("13:30" <= tm < "14:30")):
-                            sig = "CE" if (st_dir[ir] == 1 and st_dir[ir - 1] == -1 and c > e200[ir]) else ("PE" if (st_dir[ir] == -1 and st_dir[ir - 1] == 1 and c < e200[ir]) else None)
-                        else:
-                            sig = None
+                        if not (("09:20" <= tm < "10:30") or ("13:30" <= tm < "14:30")): continue
+                        pc = rows[ir - 1][3]
+                        sig = None
+                        if mode == "SR_BRK":
+                            swh = max(rows[z][1] for z in range(ir - 30, ir - 2))
+                            swl = min(rows[z][2] for z in range(ir - 30, ir - 2))
+                            if pc <= swh and c > swh and c > e200[ir]: sig = "CE"
+                            elif pc >= swl and c < swl and c < e200[ir]: sig = "PE"
+                        elif mode == "SWEEP":
+                            swh = max(rows[z][1] for z in range(ir - 30, ir - 2))
+                            swl = min(rows[z][2] for z in range(ir - 30, ir - 2))
+                            if lo < swl and c > swl and c > pc: sig = "CE"
+                            elif hi > swh and c < swh and c < pc: sig = "PE"
+                        elif mode == "TL":
+                            phs, pls = ph_at[ir], pl_at[ir]
+                            if phs and phs[1][1] < phs[0][1] and phs[1][0] > phs[0][0]:
+                                slp = (phs[1][1] - phs[0][1]) / (phs[1][0] - phs[0][0])
+                                lv_c = phs[1][1] + slp * (ir - phs[1][0])
+                                lv_p = phs[1][1] + slp * (ir - 1 - phs[1][0])
+                                if pc <= lv_p and c > lv_c: sig = "CE"
+                            if not sig and pls and pls[1][1] > pls[0][1] and pls[1][0] > pls[0][0]:
+                                slp = (pls[1][1] - pls[0][1]) / (pls[1][0] - pls[0][0])
+                                lv_c = pls[1][1] + slp * (ir - pls[1][0])
+                                lv_p = pls[1][1] + slp * (ir - 1 - pls[1][0])
+                                if pc >= lv_p and c < lv_c: sig = "PE"
+                        elif mode == "IB":
+                            if rows[ir - 1][1] < rows[ir - 2][1] and rows[ir - 1][2] > rows[ir - 2][2]:
+                                if c > rows[ir - 2][1] and c > e200[ir]: sig = "CE"
+                                elif c < rows[ir - 2][2] and c < e200[ir]: sig = "PE"
                         if sig:
-                            sl = min(rows[z][2] for z in range(ir - 5, ir + 1)) if sig == "CE" else max(rows[z][1] for z in range(ir - 5, ir + 1))
+                            sl = min(rows[z][2] for z in range(ir - 3, ir + 1)) if sig == "CE" else max(rows[z][1] for z in range(ir - 3, ir + 1))
                             risk = abs(c - sl)
                             if risk > c * 0.0025: risk = c * 0.0025
                             if risk <= 0 or risk / c < 0.0005: continue
@@ -678,13 +685,13 @@ def _run_1y_live_inner():
         wr = (wins * 100.0 / tk) if tk else 0.0
         return tk, wr, max_ls, p1
 
-    out = ["<b>YEAR 2025: 4 NEW STRATEGIES (1 Lot)</b>"]
+    out = ["<b>YEAR 2025: PATTERNS / S&R / TRENDLINE</b>"]
     for lbl, md in [
-        ("1) PDH/PDL Breakout", "PDHL"),
-        ("2) 1-Hour ORB (10:15+)", "ORB1H"),
-        ("3) 200+10 EMA Pullback", "PULL"),
-        ("4) Supertrend(10,3)+200", "ST"),
+        ("1) Swing S/R Breakout", "SR_BRK"),
+        ("2) S/R Liquidity Sweep (Rev)", "SWEEP"),
+        ("3) Trendline Breakout", "TL"),
+        ("4) Inside Bar Breakout", "IB"),
     ]:
-        tk, wr, mls, p1 = run_strat(md)
+        tk, wr, mls, p1 = run_pa(md)
         out.append(f"<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | 1L:₹{p1:+,.0f}")
     return "\n".join(out)
