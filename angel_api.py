@@ -686,8 +686,78 @@ def _run_1y_live_inner():
         wr = (wins * 100.0 / tk) if tk else 0.0
         return tk, wr, max_ls, p1
     wl = [("09:20", "10:30"), ("13:30", "14:30")]
-    out = ["<b>YEAR 2026: 2ND ENTRY REVERSE (1L + ₹20k Comp)</b>"]
-    for adx_v in [0.0, 14.0, 18.0]:
-        tk, sk, wr, add, low, fin, net, mls, p1, _ = sim_live(wl, min_adx=adx_v, rev=True, skip_n=1, fix_tgt=0.0)
-        out.append(f"\n<b>ADX {adx_v:.0f}+</b> | T:{tk} | W:{wr:.0f}% | MaxSL:{mls}\n1L:₹{p1:+,.0f} | Comp:₹{net:+,.0f} (Add:₹{add:,.0f})")
+    snm = {"BANKNIFTY": "BN", "FINNIFTY": "FN", "NIFTY 50": "NI", "SENSEX": "SX"}
+    active, done_d, cur_d = {}, set(), None
+    by_day, m_pnl = {}, {"2026-11": 0.0, "2026-12": 0.0}
+    tk = wins = cur_ls = max_ls = 0
+    for dt in all_dts:
+        day = dt.strftime("%Y-%m-%d")
+        if day < "2026-11-01":
+            continue
+        if day != cur_d:
+            cur_d = day
+            done_d.clear()
+        tm = dt.strftime("%H:%M")
+        for nm, (lot, _, rows, bdt) in data.items():
+            row = bdt.get(dt)
+            if not row:
+                continue
+            k, h, l, c, e10, e50, e200, adx = row
+            if nm in active:
+                tr = active[nm]
+                rk, ent = tr["risk"], tr["ent"]
+                if tr["sig"] == "CE":
+                    hi_r, lo_r, cl_r = (h - ent) / rk, (l - ent) / rk, (c - ent) / rk
+                else:
+                    hi_r, lo_r, cl_r = (ent - l) / rk, (ent - h) / rk, (ent - c) / rk
+                ex_r = None
+                if lo_r <= tr["sl_r"]:
+                    ex_r = tr["sl_r"]
+                else:
+                    if hi_r >= 2.0:
+                        tr["sl_r"] = max(tr["sl_r"], float(int(hi_r - 1)))
+                    elif hi_r >= 1.0:
+                        tr["sl_r"] = max(tr["sl_r"], 0.0)
+                    if tm >= "15:20":
+                        ex_r = cl_r
+                if ex_r is not None:
+                    bars = max(1, k - tr["ek"])
+                    pnl = (ex_r * rk * 0.35 * lot) - (bars * 0.15 * lot) - 55.0
+                    tk += 1
+                    if pnl > 0:
+                        wins += 1; cur_ls = 0
+                    else:
+                        cur_ls += 1; max_ls = max(max_ls, cur_ls)
+                    by_day.setdefault(day, []).append((snm.get(nm, nm), pnl))
+                    m_pnl[day[:7]] = m_pnl.get(day[:7], 0.0) + pnl
+                    del active[nm]
+            if nm in active or nm in done_d or k < 205:
+                continue
+            if not any(a <= tm <= b for a, b in wl):
+                continue
+            if adx < 14.0:
+                continue
+            prow = bdt.get(rows[k - 1][0])
+            if not prow:
+                continue
+            pe10, pe50 = prow[4], prow[5]
+            sig = "CE" if (pe10 <= pe50 and e10 > e50 and c > e200) else ("PE" if (pe10 >= pe50 and e10 < e50 and c < e200) else None)
+            if not sig:
+                continue
+            sl = min(rows[x][2] for x in range(k - 5, k + 1)) if sig == "CE" else max(rows[x][1] for x in range(k - 5, k + 1))
+            rk = abs(c - sl)
+            if rk <= 0 or rk / c < 0.0005:
+                continue
+            rk = min(rk, c * 0.0025)
+            done_d.add(nm)
+            active[nm] = {"sig": sig, "ent": c, "risk": rk, "ek": k, "sl_r": -1.0}
+    out = ["<b>LIVE (ADX 14+) NOV-DEC 2026 DAY-BY-DAY (1L)</b>"]
+    for d in sorted(by_day.keys()):
+        pts = [f"{n}({p:+,.0f})" for n, p in by_day[d]]
+        dtot = sum(p for _, p in by_day[d])
+        out.append(f"{d[5:]}: {' '.join(pts)} = <b>₹{dtot:+,.0f}</b>")
+    tot = m_pnl.get("2026-11", 0.0) + m_pnl.get("2026-12", 0.0)
+    wr = (wins * 100.0 / tk) if tk else 0.0
+    out.append(f"\nNov: ₹{m_pnl.get('2026-11', 0.0):+,.0f} | Dec: ₹{m_pnl.get('2026-12', 0.0):+,.0f}")
+    out.append(f"<b>Total: ₹{tot:+,.0f}</b> | T:{tk} | W:{wr:.0f}% | MaxSL:{max_ls}")
     return "\n".join(out)
