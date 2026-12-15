@@ -457,7 +457,7 @@ def _run_1y_live_inner():
 
     all_dts = sorted({dt for (_, _, rows, _) in data.values() for (dt, _, _, _) in rows})
 
-    def sim_live(wins_list, use_200=True, allow_2=False, min_adx=18.0, only_nm=None, use_15m=False, use_pd=False):
+    def sim_live(wins_list, use_200=True, allow_2=False, min_adx=18.0, only_nm=None, use_15m=False, use_pd=False, sl_cap=0.0025, use_be1=True, fix_tgt=0.0):
         free_bal, add, low = 20000.0, 0.0, 20000.0
         active, done_today, cur_day = {}, set(), None
         daily_cnt, tk, skipped, wins, cur_ls, max_ls, p1 = 0, 0, 0, 0, 0, 0, 0.0
@@ -488,10 +488,12 @@ def _run_1y_live_inner():
                 ex_r = None
                 if lo_r <= tr["sl_r"]:
                     ex_r = tr["sl_r"]
-                else:
+                elif fix_tgt > 0 and hi_r >= fix_tgt:
+                    ex_r = fix_tgt
+                elif fix_tgt <= 0:
                     if 1.5 <= hi_r < 2.0 and not tr["l15"]:
                         tr["l15"] = True; tr["sl_r"] = max(tr["sl_r"], 0.5)
-                    if hi_r >= 1.0:
+                    if hi_r >= 1.0 and (use_be1 or hi_r >= 2.0):
                         tr["sl_r"] = max(tr["sl_r"], float(int(hi_r) - 1))
                     if tm >= "15:20":
                         ex_r = cl_r
@@ -562,8 +564,8 @@ def _run_1y_live_inner():
                 risk = abs(c - sl)
                 if risk <= 0 or risk / c < 0.0005:
                     continue
-                if risk > c * 0.0025:
-                    risk = c * 0.0025
+                if risk > c * sl_cap:
+                    risk = c * sl_cap
                 lots = min(max(1, int(free_bal // 20000.0)), int(free_bal // cost1)) if free_bal >= cost1 else 0
                 if lots <= 0:
                     skipped += 1
@@ -582,13 +584,15 @@ def _run_1y_live_inner():
         return tk, skipped, wr, add, low, free_bal, net, max_ls, p1, by_idx
 
     wl = [("09:20", "10:30"), ("13:30", "14:30")]
-    tk, sk, wr, add, low, fin, net, mls, p1, bi = sim_live(wl, min_adx=14.0)
-    rngs = []
-    for nm, (_, _, rows, _) in data.items():
-        rngs.append(f"{nm[:2]}:{rows[0][0].strftime('%d%b%y')}-{rows[-1][0].strftime('%d%b%y')}({len(rows)})")
-    out = ["<b>2025 VERIFY (ADX>=14)</b>", " | ".join(rngs)]
-    out.append(f"Total T:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | 1L:₹{p1:+,.0f}")
-    for nm, (t, w, _, m, np) in bi.items():
-        wp = (w * 100.0 / t) if t else 0.0
-        out.append(f"{nm}: T:{t} | W:{wp:.0f}% | MaxSL:{m} | 1L:₹{np:+,.0f}")
+    out = ["<b>2025 FIX-FINDER TEST (ADX>=14)</b>"]
+    cfg = [
+        ("1) BASE (0.25% SL | 1:1 BE | Trail)", 0.0025, True, 0.0),
+        ("2) WIDER SL (0.50% Cap)", 0.0050, True, 0.0),
+        ("3) NO 1:1 BE (Only 1:1.5 + Trail)", 0.0025, False, 0.0),
+        ("4) FIXED 1:2 TARGET (No Trail)", 0.0025, True, 2.0),
+        ("5) FIXED 1:2 + 0.50% SL", 0.0050, True, 2.0),
+    ]
+    for lbl, sc, be1, ft in cfg:
+        tk, sk, wr, add, low, fin, net, mls, p1, _ = sim_live(wl, min_adx=14.0, sl_cap=sc, use_be1=be1, fix_tgt=ft)
+        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | 1L:₹{p1:+,.0f} | Comp:₹{net:+,.0f}")
     return "\n".join(out)
