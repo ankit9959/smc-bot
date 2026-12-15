@@ -685,6 +685,6 @@ def _run_1y_live_inner():
         ("2) REVERSE LIVE (CE<->PE | Trail)", True, 0.0),
         ("3) REVERSE LIVE (CE<->PE | 1:1 Fixed)", True, 1.0),
     ]:
-        tk, wr, mls, p1 = sim_live(wl, min_adx=14.0, rev=rv, fix_tgt=ft)
+        tk, sk, wr, add, low, fin, net, mls, p1, _ = sim_live(wl, min_adx=14.0, rev=rv, fix_tgt=ft)
         out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | 1L:₹{p1:+,.0f}")
     return "\n".join(out)
