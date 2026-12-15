@@ -375,7 +375,7 @@ def _run_1y_live_inner():
     if not jwt:
         return "Angel Login Failed"
     idxs = [("BANKNIFTY", 30, 6600.0), ("FINNIFTY", 60, 6900.0), ("NIFTY 50", 65, 6825.0), ("SENSEX", 20, 4400.0)]
-    end = datetime.now(IST)
+    end = datetime(2025, 12, 31, 15, 30, tzinfo=IST)
     data = {}
     extra = {}
     for name, lot, cost1 in idxs:
@@ -384,9 +384,9 @@ def _run_1y_live_inner():
             continue
         exch = "BSE" if name == "SENSEX" else "NSE"
         all_rows, seen = [], set()
-        for k in range(9, 0, -1):
-            f_dt = end - timedelta(days=k * 40)
-            t_dt = end - timedelta(days=(k - 1) * 40)
+        for k in range(10, 0, -1):
+            f_dt = end - timedelta(days=k * 37)
+            t_dt = end - timedelta(days=(k - 1) * 37)
             p = {"exchange": exch, "symboltoken": tok, "interval": "FIVE_MINUTE",
                  "fromdate": f_dt.strftime("%Y-%m-%d 09:15"),
                  "todate": t_dt.strftime("%Y-%m-%d 15:30")}
@@ -582,15 +582,12 @@ def _run_1y_live_inner():
         return tk, skipped, wr, add, low, free_bal, net, max_ls, p1, by_idx
 
     wl = [("09:20", "10:30"), ("13:30", "14:30")]
-    out = ["<b>1Y FILTER TEST (ADX>=14 | ₹20k Start)</b>"]
-    tests = [
-        ("1) BASE (All 4)", None, False, False),
-        ("2) NO BANKNIFTY (NI+SE+FI)", ("FINNIFTY", "NIFTY 50", "SENSEX"), False, False),
-        ("3) + 15m TREND (All 4)", None, True, False),
-        ("4) + PDH/PDL S/R (All 4)", None, False, True),
-        ("5) 15m + PDH/PDL + NO BN", ("FINNIFTY", "NIFTY 50", "SENSEX"), True, True),
-    ]
-    for lbl, grp, u15, upd in tests:
-        tk, sk, wr, add, low, fin, net, mls, p1, _ = sim_live(wl, min_adx=14.0, only_nm=grp, use_15m=u15, use_pd=upd)
+    out = ["<b>YEAR 2025 BACKTEST (₹20k Start)</b>"]
+    for lbl, grp, ma in [
+        ("1) ALL 4 (ADX>=14)", None, 14.0),
+        ("2) ALL 4 (ADX>=18)", None, 18.0),
+        ("3) NO BANKNIFTY (ADX>=14)", ("FINNIFTY", "NIFTY 50", "SENSEX"), 14.0),
+    ]:
+        tk, sk, wr, add, low, fin, net, mls, p1, _ = sim_live(wl, min_adx=ma, only_nm=grp)
         out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | Add:₹{add:,.0f}\n1L:₹{p1:+,.0f} | Comp:₹{net:+,.0f}")
     return "\n".join(out)
