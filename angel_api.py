@@ -593,73 +593,66 @@ def _run_1y_live_inner():
         net = free_bal - 20000.0 - add
         return tk, skipped, wr, add, low, free_bal, net, max_ls, p1, by_idx
 
-    def resamp(rows, mins):
-        b = []
-        for dt, hi, lo, c in rows:
-            m = (dt.hour * 60 + dt.minute) // mins * mins
-            bdt = dt.replace(hour=m // 60, minute=m % 60, second=0, microsecond=0)
-            if not b or b[-1][0] != bdt: b.append([bdt, hi, lo, c])
-            else:
-                if hi > b[-1][1]: b[-1][1] = hi
-                if lo < b[-1][2]: b[-1][2] = lo
-                b[-1][3] = c
-        return [tuple(x) for x in b]
-
-    def run_htf(mode):
+    def run_rev(mode):
         tk = wins = cur_ls = max_ls = 0
         p1 = 0.0
         for nm, lot, _ in idxs:
             if nm not in data: continue
-            r5 = data[nm][2]
-            # Daily trend map (prev day close > prev day EMA20)
-            d_bars = []
-            for dt, hi, lo, c in r5:
-                d = dt.date()
-                if not d_bars or d_bars[-1][0] != d: d_bars.append([d, hi, lo, c])
-                else:
-                    d_bars[-1][1] = max(d_bars[-1][1], hi)
-                    d_bars[-1][2] = min(d_bars[-1][2], lo)
-                    d_bars[-1][3] = c
-            de20 = _ema([x[3] for x in d_bars], 20)
-            d_info = {}
-            for j in range(1, len(d_bars)):
-                pd_c, pd_e = d_bars[j - 1][3], de20[j - 1]
-                d_info[d_bars[j][0]] = (1 if pd_c > pd_e else -1, d_bars[j - 1][1], d_bars[j - 1][2])
+            rows = data[nm][2]
+            cl = [r[3] for r in rows]
+            e9 = _ema(cl, 9)
+            # Wilder RSI(14)
+            rsi = [50.0] * len(cl)
+            ag = al = 0.0
+            for k in range(1, len(cl)):
+                ch = cl[k] - cl[k - 1]
+                g, l = (ch if ch > 0 else 0.0), (-ch if ch < 0 else 0.0)
+                ag = (ag * 13 + g) / 14.0
+                al = (al * 13 + l) / 14.0
+                rsi[k] = 100.0 - (100.0 / (1.0 + ag / al)) if al > 0 else 100.0
 
-            bars = resamp(r5, 15 if mode == "M15" else 60)
-            cl = [b[3] for b in bars]
-            e10, e50, e200 = _ema(cl, 10), _ema(cl, 50), _ema(cl, 200)
             days = {}
-            for ir, b in enumerate(bars):
-                days.setdefault(b[0].date(), []).append((ir, b))
-            for day in sorted(days.keys()):
-                if day.year != 2025 or day not in d_info: continue
-                d_dir, pdh, pdl = d_info[day]
+            for ir, r in enumerate(rows):
+                days.setdefault(r[0].date(), []).append((ir, r))
+            sd = sorted(days.keys())
+            for x in range(1, len(sd)):
+                day = sd[x]
+                if day.year != 2025: continue
+                p_rows = [r[1] for r in days[sd[x - 1]]]
+                pdh, pdl = max(r[1] for r in p_rows), min(r[2] for r in p_rows)
                 drows = days[day]
+                open_p = drows[0][1][3]
                 tr = None
                 for ir, (dt, hi, lo, c) in drows:
-                    if ir < 60: continue
+                    if ir < 30: continue
                     tm = dt.strftime("%H:%M")
                     if tr is None:
-                        if tm < "09:15" or tm >= "14:00": continue
+                        if tm < "09:20" or tm >= "14:30": continue
+                        pc = rows[ir - 1][3]
                         sig = None
-                        if mode in ("M15", "H1"):
-                            if ir < 200: continue
-                            if e10[ir] > e50[ir] and e10[ir - 1] <= e50[ir - 1] and c > e200[ir]: sig = "CE"
-                            elif e10[ir] < e50[ir] and e10[ir - 1] >= e50[ir - 1] and c < e200[ir]: sig = "PE"
-                        elif mode == "HTF_PDHL":
-                            pc = bars[ir - 1][3]
-                            if d_dir == 1 and e10[ir] > e50[ir] and pc <= pdh and c > pdh: sig = "CE"
-                            elif d_dir == -1 and e10[ir] < e50[ir] and pc >= pdl and c < pdl: sig = "PE"
-                        elif mode == "H1_PULL":
-                            pc = bars[ir - 1][3]
-                            if d_dir == 1 and e10[ir] > e50[ir] and pc <= e10[ir - 1] and c > e10[ir]: sig = "CE"
-                            elif d_dir == -1 and e10[ir] < e50[ir] and pc >= e10[ir - 1] and c < e10[ir]: sig = "PE"
+                        if mode == "RSI":
+                            if rsi[ir - 1] <= 30.0 and rsi[ir] > 30.0: sig = "CE"
+                            elif rsi[ir - 1] >= 70.0 and rsi[ir] < 70.0: sig = "PE"
+                        elif mode == "BB":
+                            w_c = cl[ir - 19:ir + 1]
+                            m_c = sum(w_c) / 20.0
+                            sd_c = (sum((v - m_c) ** 2 for v in w_c) / 20.0) ** 0.5
+                            w_p = cl[ir - 20:ir]
+                            m_p = sum(w_p) / 20.0
+                            sd_p = (sum((v - m_p) ** 2 for v in w_p) / 20.0) ** 0.5
+                            if pc < (m_p - 2 * sd_p) and c > (m_c - 2 * sd_c): sig = "CE"
+                            elif pc > (m_p + 2 * sd_p) and c < (m_c + 2 * sd_c): sig = "PE"
+                        elif mode == "PD_REV":
+                            if lo < pdl and c > pdl and c > pc: sig = "CE"
+                            elif hi > pdh and c < pdh and c < pc: sig = "PE"
+                        elif mode == "EXH" and ("09:30" <= tm < "11:30"):
+                            chg = (c - open_p) / open_p
+                            if chg <= -0.0035 and pc <= e9[ir - 1] and c > e9[ir]: sig = "CE"
+                            elif chg >= 0.0035 and pc >= e9[ir - 1] and c < e9[ir]: sig = "PE"
                         if sig:
-                            sl = min(bars[z][2] for z in range(ir - 3, ir + 1)) if sig == "CE" else max(bars[z][1] for z in range(ir - 3, ir + 1))
+                            sl = min(rows[z][2] for z in range(ir - 3, ir + 1)) if sig == "CE" else max(rows[z][1] for z in range(ir - 3, ir + 1))
                             risk = abs(c - sl)
-                            cap_r = 0.0035 if mode == "M15" else 0.0050
-                            if risk > c * cap_r: risk = c * cap_r
+                            if risk > c * 0.0025: risk = c * 0.0025
                             if risk <= 0 or risk / c < 0.0005: continue
                             tr = {"sig": sig, "ent": c, "risk": risk, "ek": ir, "sl_r": -1.0, "l15": False}
                     else:
@@ -673,10 +666,10 @@ def _run_1y_live_inner():
                                 tr["l15"] = True; tr["sl_r"] = max(tr["sl_r"], 0.5)
                             if hi_r >= 1.0:
                                 tr["sl_r"] = max(tr["sl_r"], float(int(hi_r) - 1))
-                            if tm >= "15:00": ex_r = cl_r
+                            if tm >= "15:20": ex_r = cl_r
                         if ex_r is not None:
-                            bars_held = max(1, (ir - tr["ek"]) * (3 if mode == "M15" else 12))
-                            pnl = (ex_r * tr["risk"] * 0.35 * lot) - (bars_held * 0.15 * lot) - 55.0
+                            bars = max(1, ir - tr["ek"])
+                            pnl = (ex_r * tr["risk"] * 0.35 * lot) - (bars * 0.15 * lot) - 55.0
                             tk += 1; p1 += pnl
                             if pnl > 0: wins += 1; cur_ls = 0
                             else: cur_ls += 1; max_ls = max(max_ls, cur_ls)
@@ -684,13 +677,13 @@ def _run_1y_live_inner():
         wr = (wins * 100.0 / tk) if tk else 0.0
         return tk, wr, max_ls, p1
 
-    out = ["<b>YEAR 2025: HIGHER TIMEFRAME TEST (1 Lot)</b>"]
+    out = ["<b>YEAR 2025: REVERSAL STRATEGIES (1 Lot)</b>"]
     for lbl, md in [
-        ("1) 15-Min EMA 10/50 + 200", "M15"),
-        ("2) 1-Hour EMA 10/50 + 200", "H1"),
-        ("3) Daily+1H Trend + PDH/PDL", "HTF_PDHL"),
-        ("4) Daily+1H Trend + Pullback", "H1_PULL"),
+        ("1) RSI (30/70) Reversal", "RSI"),
+        ("2) Bollinger Band Reversal", "BB"),
+        ("3) PDH/PDL Fakeout Reversal", "PD_REV"),
+        ("4) Morning Spike Exhaustion", "EXH"),
     ]:
-        tk, wr, mls, p1 = run_htf(md)
+        tk, wr, mls, p1 = run_rev(md)
         out.append(f"<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | 1L:₹{p1:+,.0f}")
     return "\n".join(out)
