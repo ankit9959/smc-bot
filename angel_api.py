@@ -393,7 +393,7 @@ def _run_1y_live_inner():
                  "todate": t_dt.strftime("%Y-%m-%d 15:30")}
             for _ in range(3):
                 try:
-                    time.sleep(0.35)
+                    time.sleep(0.7)
                     r = requests.post(CANDLE_URL, headers=_hdr(ak, jwt), json=p, proxies=px, timeout=15).json()
                     raw = r.get("data") or []
                     if raw:
@@ -744,7 +744,7 @@ def _run_1y_live_inner():
         return False
     def is_exp3_all(nm, dt, day, wd):
         return is_exp3(nm, dt, day, wd) or (nm in ("BANKNIFTY", "FINNIFTY") and dt.day >= 22)
-    out = ["<b>YEAR 2025: EXPIRY &amp; 2-DAYS BEFORE (LIVE ADX 14+)</b>"]
+    ndays = len({d.date() for d in all_dts if d.year == 2025}); out = [f"<b>YEAR 2025 ({ndays} Days): EXPIRY &amp; WEEKDAYS</b>"]
     for lbl, fn in [
         ("1) ONLY EXPIRY DAY (NI+SX)", is_exp0),
         ("2) EXPIRY + 2 DAYS BEFORE (NI+SX)", is_exp3),
