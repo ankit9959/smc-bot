@@ -415,6 +415,7 @@ def _run_1y_live_inner():
                 res.append(v * kf + res[-1] * (1 - kf))
             return res
         e10, e50, e200 = _ema(cl, 10), _ema(cl, 50), _ema(cl, 200)
+        e9, e21, e20 = _ema(cl, 9), _ema(cl, 21), _ema(cl, 20)
         atr = psm = nsm = adx = 0.0
         adx_arr = [0.0] * len(all_rows)
         for k in range(1, len(all_rows)):
@@ -453,11 +454,12 @@ def _run_1y_live_inner():
             while p15 + 1 < len(b15) and b15[p15 + 1][0] + timedelta(minutes=10) <= dt0:
                 p15 += 1
             tr15_map[dt0] = (1 if e10_15[p15] > e50_15[p15] else -1) if p15 >= 50 else 0
-        extra[name] = (pd_map, tr15_map)
+        ema_map = {all_rows[k][0]: (e9[k], e21[k], e20[k]) for k in range(len(all_rows))}
+        extra[name] = (pd_map, tr15_map, ema_map)
 
     all_dts = sorted({dt for (_, _, rows, _) in data.values() for (dt, _, _, _) in rows})
 
-    def sim_live(wins_list, use_200=True, allow_2=False, min_adx=18.0, only_nm=None, use_15m=False, use_pd=False, sl_cap=0.0025, use_be1=True, fix_tgt=0.0):
+    def sim_live(wins_list, use_200=True, allow_2=False, min_adx=18.0, only_nm=None, use_15m=False, use_pd=False, sl_cap=0.0025, use_be1=True, fix_tgt=0.0, ema_pair="10_50"):
         free_bal, add, low = 20000.0, 0.0, 20000.0
         active, done_today, cur_day = {}, set(), None
         daily_cnt, tk, skipped, wins, cur_ls, max_ls, p1 = 0, 0, 0, 0, 0, 0, 0.0
@@ -544,10 +546,18 @@ def _run_1y_live_inner():
                 # prev candle EMA via sorted rows lookup
                 prev_dt = rows[k-1][0]
                 _, _, _, _, pe10, pe50, _, _ = by_dt[prev_dt]
-                if use_200:
-                    sig = "CE" if (pe10 <= pe50 and e10 > e50 and c > e200) else ("PE" if (pe10 >= pe50 and e10 < e50 and c < e200) else None)
+                if ema_pair == "9_21":
+                    f, s = extra[nm][2][dt][0], extra[nm][2][dt][1]
+                    pf, ps = extra[nm][2][prev_dt][0], extra[nm][2][prev_dt][1]
+                elif ema_pair == "20_50":
+                    f, s = extra[nm][2][dt][2], e50
+                    pf, ps = extra[nm][2][prev_dt][2], pe50
                 else:
-                    sig = "CE" if (pe10 <= pe50 and e10 > e50) else ("PE" if (pe10 >= pe50 and e10 < e50) else None)
+                    f, s, pf, ps = e10, e50, pe10, pe50
+                if use_200:
+                    sig = "CE" if (pf <= ps and f > s and c > e200) else ("PE" if (pf >= ps and f < s and c < e200) else None)
+                else:
+                    sig = "CE" if (pf <= ps and f > s) else ("PE" if (pf >= ps and f < s) else None)
                 if not sig:
                     continue
                 if use_15m:
@@ -584,15 +594,14 @@ def _run_1y_live_inner():
         return tk, skipped, wr, add, low, free_bal, net, max_ls, p1, by_idx
 
     wl = [("09:20", "10:30"), ("13:30", "14:30")]
-    out = ["<b>2025 FIX-FINDER TEST (ADX>=14)</b>"]
-    cfg = [
-        ("1) BASE (0.25% SL | 1:1 BE | Trail)", 0.0025, True, 0.0),
-        ("2) WIDER SL (0.50% Cap)", 0.0050, True, 0.0),
-        ("3) NO 1:1 BE (Only 1:1.5 + Trail)", 0.0025, False, 0.0),
-        ("4) FIXED 1:2 TARGET (No Trail)", 0.0025, True, 2.0),
-        ("5) FIXED 1:2 + 0.50% SL", 0.0050, True, 2.0),
+    out = ["<b>2025 EMA TEST (ADX>=14)</b>"]
+    ecfg = [
+        ("1) EMA 10/50 + 200", "10_50", True),
+        ("2) EMA 9/21 + 200", "9_21", True),
+        ("3) EMA 9/21 (No 200)", "9_21", False),
+        ("4) EMA 20/50 + 200", "20_50", True),
     ]
-    for lbl, sc, be1, ft in cfg:
-        tk, sk, wr, add, low, fin, net, mls, p1, _ = sim_live(wl, min_adx=14.0, sl_cap=sc, use_be1=be1, fix_tgt=ft)
+    for lbl, ep, u2 in ecfg:
+        tk, sk, wr, add, low, fin, net, mls, p1, _ = sim_live(wl, use_200=u2, min_adx=14.0, ema_pair=ep)
         out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | 1L:₹{p1:+,.0f} | Comp:₹{net:+,.0f}")
     return "\n".join(out)
