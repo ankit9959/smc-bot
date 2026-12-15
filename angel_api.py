@@ -438,7 +438,7 @@ def _run_1y_live_inner():
 
     all_dts = sorted({dt for (_, _, rows, _) in data.values() for (dt, _, _, _) in rows})
 
-    def sim_live(wins_list, use_200=True, allow_2=False):
+    def sim_live(wins_list, use_200=True, allow_2=False, min_adx=18.0):
         free_bal, add, low = 20000.0, 0.0, 20000.0
         active, done_today, cur_day = {}, set(), None
         daily_cnt, tk, skipped, wins, cur_ls, max_ls, p1 = 0, 0, 0, 0, 0, 0, 0.0
@@ -511,7 +511,7 @@ def _run_1y_live_inner():
                 if dt not in by_dt:
                     continue
                 k, hi, lo, c, e10, e50, e200, adx = by_dt[dt]
-                if k < 200 or adx < 18.0:
+                if k < 200 or adx < min_adx:
                     continue
                 pe10, pe50 = data[nm][2][k-1][3], None
                 # prev candle EMA via sorted rows lookup
@@ -546,19 +546,14 @@ def _run_1y_live_inner():
         net = free_bal - 20000.0 - add
         return tk, skipped, wr, add, low, free_bal, net, max_ls, p1
 
-    tests = [
-        ("09:15-10:30", [("09:15", "10:30")]),
-        ("09:20-10:30", [("09:20", "10:30")]),
-        ("10:30-11:30", [("10:30", "11:30")]),
-        ("11:30-12:30", [("11:30", "12:30")]),
-        ("12:30-13:30", [("12:30", "13:30")]),
-        ("13:30-14:30", [("13:30", "14:30")]),
-        ("14:30-15:00", [("14:30", "15:00")]),
-        ("LIVE (09:20-10:30 & 13:30-14:30)", [("09:20", "10:30"), ("13:30", "14:30")]),
-        ("ALL DAY (09:20-15:00)", [("09:20", "15:00")]),
+    adx_tests = [
+        ("1) LIVE BOT (ADX >= 18)", [("09:20", "10:30"), ("13:30", "14:30")], 18.0),
+        ("2) ADX >= 15", [("09:20", "10:30"), ("13:30", "14:30")], 15.0),
+        ("3) NO ADX (ADX >= 0)", [("09:20", "10:30"), ("13:30", "14:30")], 0.0),
+        ("4) NO ADX + ALL DAY (09:20-15:00)", [("09:20", "15:00")], 0.0),
     ]
-    out = ["<b>1Y TIME-WINDOW TEST (Max 1/Idx/Day)</b>"]
-    for lbl, wl in tests:
-        tk, sk, wr, add, low, fin, net, mls, p1 = sim_live(wl)
-        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | 1L:₹{p1:+,.0f} | Comp:₹{net:+,.0f}")
+    out = ["<b>1Y TEST: ADX FILTER (18 vs 15 vs NO ADX)</b>"]
+    for lbl, wl, ma in adx_tests:
+        tk, sk, wr, add, low, fin, net, mls, p1 = sim_live(wl, min_adx=ma)
+        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | Add:₹{add:,.0f} | Low:₹{low:,.0f}\n1L:₹{p1:+,.0f} | Comp:₹{net:+,.0f}")
     return "\n".join(out)
