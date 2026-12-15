@@ -620,8 +620,7 @@ def _run_1y_live_inner():
                 if tr is None:
                     if tm >= "14:30": break
                     pc = rows[idx_r - 1][3]
-                    pe9 = e9[idx_r - 1]
-                    ce9 = e9[idx_r]
+                    pe9, ce9 = e9[idx_r - 1], e9[idx_r]
                     if gap_up and pc >= pe9 and c < ce9:
                         sig, sl = "PE", hi
                     elif (not gap_up) and pc <= pe9 and c > ce9:
@@ -629,26 +628,31 @@ def _run_1y_live_inner():
                     else:
                         continue
                     risk = abs(c - sl)
-                    if risk > c * 0.0030: risk = c * 0.0030
                     if risk <= 0 or risk / c < 0.0005: continue
-                    tr = {"sig": sig, "ent": c, "risk": risk, "ek": idx_r}
+                    tr = {"sig": sig, "ent": c, "risk": risk, "ek": idx_r, "sl_r": -1.0}
                 else:
                     lo_r = ((lo - tr["ent"]) if tr["sig"] == "CE" else (tr["ent"] - hi)) / tr["risk"]
                     hi_r = ((hi - tr["ent"]) if tr["sig"] == "CE" else (tr["ent"] - lo)) / tr["risk"]
                     cl_r = ((c - tr["ent"]) if tr["sig"] == "CE" else (tr["ent"] - c)) / tr["risk"]
-                    ex_r = -1.0 if lo_r <= -1.0 else (2.0 if hi_r >= 2.0 else (cl_r if tm >= "15:20" else None))
+                    ex_r = None
+                    if lo_r <= tr["sl_r"]:
+                        ex_r = tr["sl_r"]
+                    else:
+                        if hi_r >= 2.0:
+                            tr["sl_r"] = max(tr["sl_r"], float(int(hi_r) - 1))
+                        if tm >= "15:20":
+                            ex_r = cl_r
                     if ex_r is not None:
                         bars = max(1, idx_r - tr["ek"])
                         pnl = (ex_r * tr["risk"] * 0.40 * lot) - (bars * 0.15 * lot) - 55.0
                         t_cnt += 1; p_idx += pnl; tot_p += pnl
                         if pnl > 0: w_cnt += 1
-                        tag = f"{nm[:2]}({tr['sig']} {ex_r:+.1f}R ₹{pnl:+,.0f})"
-                        day_logs.setdefault(day, []).append(tag)
+                        day_logs.setdefault(day, []).append(f"{nm[:2]}({tr['sig']} {ex_r:+.1f}R ₹{pnl:+,.0f})")
                         break
         wp = (w_cnt * 100.0 / t_cnt) if t_cnt else 0.0
         idx_sum.append(f"{nm}: T:{t_cnt} | W:{wp:.0f}% | 1L:₹{p_idx:+,.0f}")
 
-    out = [f"<b>NOV 2026: GAP + 9 EMA (1:2 Target)</b>", f"<b>Total 1-Lot: ₹{tot_p:+,.0f}</b>"]
+    out = [f"<b>NOV 2026: GAP + 9 EMA (Candle SL | 1:2->1:1 Trail)</b>", f"<b>Total 1-Lot: ₹{tot_p:+,.0f}</b>"]
     out.extend(idx_sum)
     out.append("\n<b>Day-by-Day:</b>")
     for d in sorted(day_logs.keys()):
