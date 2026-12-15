@@ -376,7 +376,7 @@ def _run_1y_live_inner():
     if not jwt:
         return "Angel Login Failed"
     idxs = [("BANKNIFTY", 30, 6600.0), ("FINNIFTY", 60, 6900.0), ("NIFTY 50", 65, 6825.0), ("SENSEX", 20, 4400.0)]
-    end = datetime.now(IST)
+    end = datetime(2025, 12, 31, 15, 30, tzinfo=IST)
     data = {}
     extra = {}
     for name, lot, cost1 in idxs:
