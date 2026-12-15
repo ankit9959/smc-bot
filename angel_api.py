@@ -375,7 +375,7 @@ def _run_1y_live_inner():
     if not jwt:
         return "Angel Login Failed"
     idxs = [("BANKNIFTY", 30, 6600.0), ("FINNIFTY", 60, 6900.0), ("NIFTY 50", 65, 6825.0), ("SENSEX", 20, 4400.0)]
-    end = datetime(2026, 12, 1, 15, 30, tzinfo=IST)
+    end = datetime.now(IST)
     data = {}
     extra = {}
     for name, lot, cost1 in idxs:
@@ -384,9 +384,9 @@ def _run_1y_live_inner():
             continue
         exch = "BSE" if name == "SENSEX" else "NSE"
         all_rows, seen = [], set()
-        for k in range(2, 0, -1):
-            f_dt = end - timedelta(days=k * 25)
-            t_dt = end - timedelta(days=(k - 1) * 25)
+        for k in range(9, 0, -1):
+            f_dt = end - timedelta(days=k * 40)
+            t_dt = end - timedelta(days=(k - 1) * 40)
             p = {"exchange": exch, "symboltoken": tok, "interval": "FIVE_MINUTE",
                  "fromdate": f_dt.strftime("%Y-%m-%d 09:15"),
                  "todate": t_dt.strftime("%Y-%m-%d 15:30")}
@@ -593,7 +593,7 @@ def _run_1y_live_inner():
         net = free_bal - 20000.0 - add
         return tk, skipped, wr, add, low, free_bal, net, max_ls, p1, by_idx
 
-    day_logs = {}
+    m_pnl = {}
     idx_sum = []
     tot_p = 0.0
     for nm, lot, _ in idxs:
@@ -609,7 +609,6 @@ def _run_1y_live_inner():
         p_idx = 0.0
         for di in range(1, len(s_days)):
             day = s_days[di]
-            if day.month != 11 or day.year != 2026: continue
             prev_c = days[s_days[di - 1]][-1][1][3]
             drows = days[day]
             gap_up = drows[0][1][3] > prev_c
@@ -647,14 +646,19 @@ def _run_1y_live_inner():
                         pnl = (ex_r * tr["risk"] * 0.40 * lot) - (bars * 0.15 * lot) - 55.0
                         t_cnt += 1; p_idx += pnl; tot_p += pnl
                         if pnl > 0: w_cnt += 1
-                        day_logs.setdefault(day, []).append(f"{nm[:2]}({tr['sig']} {ex_r:+.1f}R ₹{pnl:+,.0f})")
+                        ym = (day.year, day.month)
+                        m_pnl.setdefault(ym, {})[nm] = m_pnl.get(ym, {}).get(nm, 0.0) + pnl
                         break
         wp = (w_cnt * 100.0 / t_cnt) if t_cnt else 0.0
         idx_sum.append(f"{nm}: T:{t_cnt} | W:{wp:.0f}% | 1L:₹{p_idx:+,.0f}")
 
-    out = [f"<b>NOV 2026: GAP + 9 EMA (Candle SL | 1:2->1:1 Trail)</b>", f"<b>Total 1-Lot: ₹{tot_p:+,.0f}</b>"]
+    out = ["<b>1Y MONTH-BY-MONTH: GAP + 9 EMA (1:2->1:1 Trail)</b>", f"<b>Total 1-Lot: ₹{tot_p:+,.0f}</b>"]
     out.extend(idx_sum)
-    out.append("\n<b>Day-by-Day:</b>")
-    for d in sorted(day_logs.keys()):
-        out.append(f"{d.strftime('%dNov')}: " + " | ".join(day_logs[d]))
+    out.append("\n<b>Month-by-Month (1 Lot):</b>")
+    for y, m in sorted(m_pnl.keys()):
+        md = m_pnl[(y, m)]
+        lbl = datetime(y, m, 1).strftime("%b%y")
+        mtot = sum(md.values())
+        parts = " | ".join(f"{k[:2]}:{md.get(k,0):+,.0f}" for k, _, _ in idxs)
+        out.append(f"<b>{lbl}</b>: {parts} | <b>Tot:₹{mtot:+,.0f}</b>")
     return "\n".join(out)
