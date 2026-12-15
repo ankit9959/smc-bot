@@ -546,14 +546,9 @@ def _run_1y_live_inner():
         net = free_bal - 20000.0 - add
         return tk, skipped, wr, add, low, free_bal, net, max_ls, p1
 
-    adx_tests = [
-        ("1) LIVE BOT (ADX >= 18)", [("09:20", "10:30"), ("13:30", "14:30")], 18.0),
-        ("2) ADX >= 15", [("09:20", "10:30"), ("13:30", "14:30")], 15.0),
-        ("3) NO ADX (ADX >= 0)", [("09:20", "10:30"), ("13:30", "14:30")], 0.0),
-        ("4) NO ADX + ALL DAY (09:20-15:00)", [("09:20", "15:00")], 0.0),
-    ]
-    out = ["<b>1Y TEST: ADX FILTER (18 vs 15 vs NO ADX)</b>"]
-    for lbl, wl, ma in adx_tests:
-        tk, sk, wr, add, low, fin, net, mls, p1 = sim_live(wl, min_adx=ma)
-        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | Add:₹{add:,.0f} | Low:₹{low:,.0f}\n1L:₹{p1:+,.0f} | Comp:₹{net:+,.0f}")
+    wl = [("09:20", "10:30"), ("13:30", "14:30")]
+    out = ["<b>1Y TEST: ALL ADX LEVELS (0 to 25)</b>"]
+    for ma in [0, 12, 14, 15, 16, 17, 18, 20, 22, 25]:
+        tk, sk, wr, add, low, fin, net, mls, p1 = sim_live(wl, min_adx=float(ma))
+        out.append(f"<b>ADX>={ma}</b> | T:{tk} | W:{wr:.0f}% | MaxSL:{mls} | Add:₹{add:,.0f} | 1L:₹{p1:+,.0f} | C:₹{net:+,.0f}")
     return "\n".join(out)
