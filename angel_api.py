@@ -438,10 +438,10 @@ def _run_1y_live_inner():
 
     all_dts = sorted({dt for (_, _, rows, _) in data.values() for (dt, _, _, _) in rows})
 
-    def sim_live(use_200, allow_2=False):
+    def sim_live(wins_list, use_200=True, allow_2=False):
         free_bal, add, low = 20000.0, 0.0, 20000.0
         active, done_today, cur_day = {}, set(), None
-        daily_cnt, tk, skipped, wins, cur_ls, max_ls = 0, 0, 0, 0, 0, 0
+        daily_cnt, tk, skipped, wins, cur_ls, max_ls, p1 = 0, 0, 0, 0, 0, 0, 0.0
 
         for dt in all_dts:
             day = dt.date()
@@ -479,6 +479,7 @@ def _run_1y_live_inner():
                     bars = max(1, k - tr["ent_k"])
                     qty = tr["lots"] * lot
                     pnl = (ex_r * tr["risk"] * 0.35 * qty) - (bars * 0.15 * qty) - (55.0 + 10.0 * (tr["lots"] - 1))
+                    p1 += (ex_r * tr["risk"] * 0.35 * lot) - (bars * 0.15 * lot) - 55.0
                     if pnl > 0:
                         wins += 1
                         cur_ls = 0
@@ -498,7 +499,7 @@ def _run_1y_live_inner():
             # 2) Scan new entries in INDICES order
             if dt.weekday() not in (0, 1, 2, 3, 4):
                 continue
-            if not (("09:20" <= tm < "10:30") or ("13:30" <= tm < "14:30")):
+            if not any(s <= tm < e for s, e in wins_list):
                 continue
             for nm, lot, cost1 in idxs:
                 if nm not in data:
@@ -543,10 +544,21 @@ def _run_1y_live_inner():
             free_bal += active.pop(nm)["cost"]
         wr = (wins * 100.0 / tk) if tk else 0.0
         net = free_bal - 20000.0 - add
-        return tk, skipped, wr, add, low, free_bal, net, max_ls
+        return tk, skipped, wr, add, low, free_bal, net, max_ls, p1
 
-    out = ["<b>1Y TEST: 1/IDX/DAY vs 2/IDX/DAY (Morn+Aft)</b>"]
-    for lbl, a2 in [("1) LIVE BOT (Max 1/Idx/Day)", False), ("2) MORN + AFT (Max 2/Idx/Day)", True)]:
-        tk, sk, wr, add, low, fin, net, mls = sim_live(True, a2)
-        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Skip:{sk} | Win:{wr:.0f}% | Max SL Streak:{mls}\nAdd:₹{add:,.0f} | Low:₹{low:,.0f} | Final:₹{fin:,.0f}\nNet Profit: ₹{net:+,.0f}")
+    tests = [
+        ("09:15-10:30", [("09:15", "10:30")]),
+        ("09:20-10:30", [("09:20", "10:30")]),
+        ("10:30-11:30", [("10:30", "11:30")]),
+        ("11:30-12:30", [("11:30", "12:30")]),
+        ("12:30-13:30", [("12:30", "13:30")]),
+        ("13:30-14:30", [("13:30", "14:30")]),
+        ("14:30-15:00", [("14:30", "15:00")]),
+        ("LIVE (09:20-10:30 & 13:30-14:30)", [("09:20", "10:30"), ("13:30", "14:30")]),
+        ("ALL DAY (09:20-15:00)", [("09:20", "15:00")]),
+    ]
+    out = ["<b>1Y TIME-WINDOW TEST (Max 1/Idx/Day)</b>"]
+    for lbl, wl in tests:
+        tk, sk, wr, add, low, fin, net, mls, p1 = sim_live(wl)
+        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | 1L:₹{p1:+,.0f} | Comp:₹{net:+,.0f}")
     return "\n".join(out)
