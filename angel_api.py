@@ -507,7 +507,7 @@ def _run_1y_live_inner():
             if not any(s <= tm < e for s, e in wins_list):
                 continue
             for nm, lot, cost1 in idxs:
-                if only_nm and nm != only_nm: continue
+                if only_nm and nm not in only_nm: continue
                 if nm not in data:
                     continue
                 wtag = (nm, "M" if tm < "11:00" else "A")
@@ -553,8 +553,13 @@ def _run_1y_live_inner():
         return tk, skipped, wr, add, low, free_bal, net, max_ls, p1, by_idx
 
     wl = [("09:20", "10:30"), ("13:30", "14:30")]
-    out = ["<b>1Y COMPOUNDING REPORT (₹20k Start | ADX>=14)</b>"]
-    for lbl, onm in [("ALL 4 INDICES", None), ("BANKNIFTY", "BANKNIFTY"), ("FINNIFTY", "FINNIFTY"), ("NIFTY 50", "NIFTY 50"), ("SENSEX", "SENSEX")]:
-        tk, sk, wr, add, low, fin, net, mls, p1, _ = sim_live(wl, min_adx=14.0, only_nm=onm)
-        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls}\nAdd:₹{add:,.0f} | Low:₹{low:,.0f} | Final:₹{fin:,.0f}\nNet Profit: ₹{net:+,.0f}")
+    out = ["<b>1Y COMBO TEST (₹20k Start | ADX>=14)</b>"]
+    combos = [
+        ("1) ALL 4 INDICES", None),
+        ("2) NO BANKNIFTY (NI+SE+FI)", ("FINNIFTY", "NIFTY 50", "SENSEX")),
+        ("3) ONLY NIFTY + SENSEX", ("NIFTY 50", "SENSEX")),
+    ]
+    for lbl, grp in combos:
+        tk, sk, wr, add, low, fin, net, mls, p1, _ = sim_live(wl, min_adx=14.0, only_nm=grp)
+        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls}\nAdd:₹{add:,.0f} | Low:₹{low:,.0f} | 1L:₹{p1:+,.0f}\nNet Profit: ₹{net:+,.0f}")
     return "\n".join(out)
