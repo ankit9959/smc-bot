@@ -593,13 +593,31 @@ def _run_1y_live_inner():
         net = free_bal - 20000.0 - add
         return tk, skipped, wr, add, low, free_bal, net, max_ls, p1, by_idx
 
-    def test_gap_ema(elen):
+    def run_strat(mode):
         tk = wins = cur_ls = max_ls = 0
         p1 = 0.0
         for nm, lot, _ in idxs:
             if nm not in data: continue
             rows = data[nm][2]
-            ema_v = _ema([r[3] for r in rows], elen)
+            cl = [r[3] for r in rows]
+            e10, e50, e200 = _ema(cl, 10), _ema(cl, 50), _ema(cl, 200)
+            # ATR(10) & Supertrend(10,3)
+            st_dir = [0] * len(rows)
+            atr10 = 0.0
+            ub = lb = 0.0
+            for k in range(1, len(rows)):
+                h, l, c = rows[k][1], rows[k][2], rows[k][3]
+                pc = rows[k - 1][3]
+                tr = max(h - l, abs(h - pc), abs(l - pc))
+                atr10 = (atr10 * 9 + tr) / 10.0 if k > 1 else tr
+                hl2 = (h + l) / 2.0
+                b_ub, b_lb = hl2 + 3.0 * atr10, hl2 - 3.0 * atr10
+                ub = b_ub if (b_ub < ub or pc > ub) else ub
+                lb = b_lb if (b_lb > lb or pc < lb) else lb
+                if k < 10: st_dir[k] = 1
+                elif st_dir[k - 1] == 1: st_dir[k] = -1 if c < lb else 1
+                else: st_dir[k] = 1 if c > ub else -1
+
             days = {}
             for ir, r in enumerate(rows):
                 days.setdefault(r[0].date(), []).append((ir, r))
@@ -607,22 +625,37 @@ def _run_1y_live_inner():
             for x in range(1, len(sd)):
                 day = sd[x]
                 if day.year != 2025: continue
-                prev_c = days[sd[x - 1]][-1][1][3]
+                p_rows = [r[1] for r in days[sd[x - 1]]]
+                pdh = max(r[1] for r in p_rows)
+                pdl = min(r[2] for r in p_rows)
                 drows = days[day]
-                gap_up = drows[0][1][3] > prev_c
+                h1 = [r[1] for r in drows if "09:15" <= r[1][0].strftime("%H:%M") < "10:15"]
+                h1_hi = max(r[1] for r in h1) if h1 else None
+                h1_lo = min(r[2] for r in h1) if h1 else None
                 tr = None
                 for ir, (dt, hi, lo, c) in drows:
+                    if ir < 200: continue
                     tm = dt.strftime("%H:%M")
-                    if tm < "09:20": continue
                     if tr is None:
-                        if tm >= "14:30": break
-                        pc, pe, ce = rows[ir - 1][3], ema_v[ir - 1], ema_v[ir]
-                        if gap_up and pc >= pe and c < ce: sig, sl = "PE", hi
-                        elif (not gap_up) and pc <= pe and c > ce: sig, sl = "CE", lo
-                        else: continue
-                        risk = abs(c - sl)
-                        if risk <= 0 or risk / c < 0.0005: continue
-                        tr = {"sig": sig, "ent": c, "risk": risk, "ek": ir, "sl_r": -1.0}
+                        if mode == "PDHL" and ("09:20" <= tm < "13:30"):
+                            pc = rows[ir - 1][3]
+                            sig = "CE" if (pc <= pdh and c > pdh) else ("PE" if (pc >= pdl and c < pdl) else None)
+                        elif mode == "ORB1H" and h1_hi and ("10:15" <= tm < "14:00"):
+                            pc = rows[ir - 1][3]
+                            sig = "CE" if (pc <= h1_hi and c > h1_hi) else ("PE" if (pc >= h1_lo and c < h1_lo) else None)
+                        elif mode == "PULL" and (("09:20" <= tm < "10:30") or ("13:30" <= tm < "14:30")):
+                            pc = rows[ir - 1][3]
+                            sig = "CE" if (c > e200[ir] and e10[ir] > e50[ir] and pc <= e10[ir - 1] and c > e10[ir]) else ("PE" if (c < e200[ir] and e10[ir] < e50[ir] and pc >= e10[ir - 1] and c < e10[ir]) else None)
+                        elif mode == "ST" and (("09:20" <= tm < "10:30") or ("13:30" <= tm < "14:30")):
+                            sig = "CE" if (st_dir[ir] == 1 and st_dir[ir - 1] == -1 and c > e200[ir]) else ("PE" if (st_dir[ir] == -1 and st_dir[ir - 1] == 1 and c < e200[ir]) else None)
+                        else:
+                            sig = None
+                        if sig:
+                            sl = min(rows[z][2] for z in range(ir - 5, ir + 1)) if sig == "CE" else max(rows[z][1] for z in range(ir - 5, ir + 1))
+                            risk = abs(c - sl)
+                            if risk > c * 0.0025: risk = c * 0.0025
+                            if risk <= 0 or risk / c < 0.0005: continue
+                            tr = {"sig": sig, "ent": c, "risk": risk, "ek": ir, "sl_r": -1.0, "l15": False}
                     else:
                         lo_r = ((lo - tr["ent"]) if tr["sig"] == "CE" else (tr["ent"] - hi)) / tr["risk"]
                         hi_r = ((hi - tr["ent"]) if tr["sig"] == "CE" else (tr["ent"] - lo)) / tr["risk"]
@@ -630,11 +663,14 @@ def _run_1y_live_inner():
                         ex_r = None
                         if lo_r <= tr["sl_r"]: ex_r = tr["sl_r"]
                         else:
-                            if hi_r >= 2.0: tr["sl_r"] = max(tr["sl_r"], float(int(hi_r) - 1))
+                            if 1.5 <= hi_r < 2.0 and not tr["l15"]:
+                                tr["l15"] = True; tr["sl_r"] = max(tr["sl_r"], 0.5)
+                            if hi_r >= 1.0:
+                                tr["sl_r"] = max(tr["sl_r"], float(int(hi_r) - 1))
                             if tm >= "15:20": ex_r = cl_r
                         if ex_r is not None:
                             bars = max(1, ir - tr["ek"])
-                            pnl = (ex_r * tr["risk"] * 0.40 * lot) - (bars * 0.15 * lot) - 55.0
+                            pnl = (ex_r * tr["risk"] * 0.35 * lot) - (bars * 0.15 * lot) - 55.0
                             tk += 1; p1 += pnl
                             if pnl > 0: wins += 1; cur_ls = 0
                             else: cur_ls += 1; max_ls = max(max_ls, cur_ls)
@@ -642,8 +678,13 @@ def _run_1y_live_inner():
         wr = (wins * 100.0 / tk) if tk else 0.0
         return tk, wr, max_ls, p1
 
-    out = ["<b>YEAR 2025: GAP + SINGLE EMA (1 Lot)</b>"]
-    for elen in [9, 20, 50, 70, 100, 200]:
-        tk, wr, mls, p1 = test_gap_ema(elen)
-        out.append(f"<b>EMA {elen}</b> | T:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | 1L:₹{p1:+,.0f}")
+    out = ["<b>YEAR 2025: 4 NEW STRATEGIES (1 Lot)</b>"]
+    for lbl, md in [
+        ("1) PDH/PDL Breakout", "PDHL"),
+        ("2) 1-Hour ORB (10:15+)", "ORB1H"),
+        ("3) 200+10 EMA Pullback", "PULL"),
+        ("4) Supertrend(10,3)+200", "ST"),
+    ]:
+        tk, wr, mls, p1 = run_strat(md)
+        out.append(f"<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | 1L:₹{p1:+,.0f}")
     return "\n".join(out)
