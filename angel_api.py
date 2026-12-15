@@ -375,7 +375,7 @@ def _run_1y_live_inner():
     if not jwt:
         return "Angel Login Failed"
     idxs = [("BANKNIFTY", 30, 6600.0), ("FINNIFTY", 60, 6900.0), ("NIFTY 50", 65, 6825.0), ("SENSEX", 20, 4400.0)]
-    end = datetime(2024, 12, 31, 15, 30, tzinfo=IST)
+    end = datetime(2025, 12, 31, 15, 30, tzinfo=IST)
     data = {}
     extra = {}
     for name, lot, cost1 in idxs:
@@ -593,14 +593,57 @@ def _run_1y_live_inner():
         net = free_bal - 20000.0 - add
         return tk, skipped, wr, add, low, free_bal, net, max_ls, p1, by_idx
 
-    wl = [("09:20", "10:30"), ("13:30", "14:30")]
-    rngs = [f"{nm[:2]}:{r[2][0][0].strftime('%d%b%y')}-{r[2][-1][0].strftime('%d%b%y')}({len(r[2])})" for nm, r in data.items()]
-    out = ["<b>YEAR 2024 BACKTEST (LIVE RULES)</b>", " | ".join(rngs)]
-    for lbl, grp, ma in [
-        ("1) ALL 4 (ADX>=14)", None, 14.0),
-        ("2) ALL 4 (ADX>=18)", None, 18.0),
-        ("3) NO BANKNIFTY (ADX>=14)", ("FINNIFTY", "NIFTY 50", "SENSEX"), 14.0),
-    ]:
-        tk, sk, wr, add, low, fin, net, mls, p1, _ = sim_live(wl, min_adx=ma, only_nm=grp)
-        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | Add:₹{add:,.0f}\n1L:₹{p1:+,.0f} | Comp:₹{net:+,.0f}")
+    def test_gap_ema(elen):
+        tk = wins = cur_ls = max_ls = 0
+        p1 = 0.0
+        for nm, lot, _ in idxs:
+            if nm not in data: continue
+            rows = data[nm][2]
+            ema_v = _ema([r[3] for r in rows], elen)
+            days = {}
+            for ir, r in enumerate(rows):
+                days.setdefault(r[0].date(), []).append((ir, r))
+            sd = sorted(days.keys())
+            for x in range(1, len(sd)):
+                day = sd[x]
+                if day.year != 2025: continue
+                prev_c = days[sd[x - 1]][-1][1][3]
+                drows = days[day]
+                gap_up = drows[0][1][3] > prev_c
+                tr = None
+                for ir, (dt, hi, lo, c) in drows:
+                    tm = dt.strftime("%H:%M")
+                    if tm < "09:20": continue
+                    if tr is None:
+                        if tm >= "14:30": break
+                        pc, pe, ce = rows[ir - 1][3], ema_v[ir - 1], ema_v[ir]
+                        if gap_up and pc >= pe and c < ce: sig, sl = "PE", hi
+                        elif (not gap_up) and pc <= pe and c > ce: sig, sl = "CE", lo
+                        else: continue
+                        risk = abs(c - sl)
+                        if risk <= 0 or risk / c < 0.0005: continue
+                        tr = {"sig": sig, "ent": c, "risk": risk, "ek": ir, "sl_r": -1.0}
+                    else:
+                        lo_r = ((lo - tr["ent"]) if tr["sig"] == "CE" else (tr["ent"] - hi)) / tr["risk"]
+                        hi_r = ((hi - tr["ent"]) if tr["sig"] == "CE" else (tr["ent"] - lo)) / tr["risk"]
+                        cl_r = ((c - tr["ent"]) if tr["sig"] == "CE" else (tr["ent"] - c)) / tr["risk"]
+                        ex_r = None
+                        if lo_r <= tr["sl_r"]: ex_r = tr["sl_r"]
+                        else:
+                            if hi_r >= 2.0: tr["sl_r"] = max(tr["sl_r"], float(int(hi_r) - 1))
+                            if tm >= "15:20": ex_r = cl_r
+                        if ex_r is not None:
+                            bars = max(1, ir - tr["ek"])
+                            pnl = (ex_r * tr["risk"] * 0.40 * lot) - (bars * 0.15 * lot) - 55.0
+                            tk += 1; p1 += pnl
+                            if pnl > 0: wins += 1; cur_ls = 0
+                            else: cur_ls += 1; max_ls = max(max_ls, cur_ls)
+                            break
+        wr = (wins * 100.0 / tk) if tk else 0.0
+        return tk, wr, max_ls, p1
+
+    out = ["<b>YEAR 2025: GAP + SINGLE EMA (1 Lot)</b>"]
+    for elen in [9, 20, 50, 70, 100, 200]:
+        tk, wr, mls, p1 = test_gap_ema(elen)
+        out.append(f"<b>EMA {elen}</b> | T:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | 1L:₹{p1:+,.0f}")
     return "\n".join(out)
