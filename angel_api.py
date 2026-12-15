@@ -370,6 +370,7 @@ def run_1y_live():
         return f'ERR: {e}'
 
 def _run_1y_live_inner():
+    import socket; socket.setdefaulttimeout(20)
     ak, _, _, _, px = _cfg()
     jwt, _ = ensure_login()
     if not jwt:
@@ -681,7 +682,6 @@ def _run_1y_live_inner():
     wl = [("09:20", "10:30"), ("13:30", "14:30")]
     out = ["<b>YEAR 2025: NORMAL vs REVERSE LIVE (1 Lot)</b>"]
     for lbl, rv, ft in [
-        ("1) NORMAL LIVE (ADX>=14 | Trail)", False, 0.0),
         ("2) REVERSE LIVE (CE<->PE | Trail)", True, 0.0),
         ("3) REVERSE LIVE (CE<->PE | 1:1 Fixed)", True, 1.0),
     ]:
