@@ -682,8 +682,8 @@ def _run_1y_live_inner():
     wl = [("09:20", "10:30"), ("13:30", "14:30")]
     out = ["<b>YEAR 2025: NORMAL vs REVERSE LIVE (1 Lot)</b>"]
     for lbl, rv, ft in [
-        ("2) REVERSE LIVE (CE<->PE | Trail)", True, 0.0),
-        ("3) REVERSE LIVE (CE<->PE | 1:1 Fixed)", True, 1.0),
+        ("2) REVERSE LIVE (CE-PE | Trail)", True, 0.0),
+        ("3) REVERSE LIVE (CE-PE | 1:1 Fixed)", True, 1.0),
     ]:
         tk, sk, wr, add, low, fin, net, mls, p1, _ = sim_live(wl, min_adx=14.0, rev=rv, fix_tgt=ft)
         out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | 1L:₹{p1:+,.0f}")
