@@ -593,15 +593,64 @@ def _run_1y_live_inner():
         net = free_bal - 20000.0 - add
         return tk, skipped, wr, add, low, free_bal, net, max_ls, p1, by_idx
 
-    wl = [("09:20", "10:30"), ("13:30", "14:30")]
-    out = ["<b>2025 EMA TEST (ADX>=14)</b>"]
-    ecfg = [
-        ("1) EMA 10/50 + 200", "10_50", True),
-        ("2) EMA 9/21 + 200", "9_21", True),
-        ("3) EMA 9/21 (No 200)", "9_21", False),
-        ("4) EMA 20/50 + 200", "20_50", True),
-    ]
-    for lbl, ep, u2 in ecfg:
-        tk, sk, wr, add, low, fin, net, mls, p1, _ = sim_live(wl, use_200=u2, min_adx=14.0, ema_pair=ep)
-        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | 1L:₹{p1:+,.0f} | Comp:₹{net:+,.0f}")
+    def sim_orb(tgt_r, cap_sl=0.0):
+        tk = wins = cur_ls = max_ls = 0
+        p1 = 0.0
+        for nm, lot, cost1 in idxs:
+            if nm not in data: continue
+            rows = data[nm][2]
+            days = {}
+            for r in rows:
+                days.setdefault(r[0].date(), []).append(r)
+            for day, drows in sorted(days.items()):
+                if day.weekday() not in (0, 1, 2, 3, 4): continue
+                o_row = next((r for r in drows if r[0].hour == 9 and r[0].minute == 15), None)
+                if not o_row: continue
+                ohi, olo = o_row[1], o_row[2]
+                tr = None
+                for k, (dt, hi, lo, c) in enumerate(drows):
+                    tm = dt.strftime("%H:%M")
+                    if tm <= "09:15": continue
+                    if tr is None:
+                        if tm >= "11:30": break
+                        sig = "CE" if c > ohi else ("PE" if c < olo else None)
+                        if sig:
+                            sl = olo if sig == "CE" else ohi
+                            risk = abs(c - sl)
+                            if cap_sl > 0 and risk > c * cap_sl: risk = c * cap_sl
+                            if risk <= 0 or risk / c < 0.0005: break
+                            tr = {"sig": sig, "ent": c, "risk": risk, "ek": k, "sl_r": -1.0, "l15": False}
+                    else:
+                        lo_r = ((lo - tr["ent"]) if tr["sig"] == "CE" else (tr["ent"] - hi)) / tr["risk"]
+                        hi_r = ((hi - tr["ent"]) if tr["sig"] == "CE" else (tr["ent"] - lo)) / tr["risk"]
+                        cl_r = ((c - tr["ent"]) if tr["sig"] == "CE" else (tr["ent"] - c)) / tr["risk"]
+                        ex_r = None
+                        if lo_r <= tr["sl_r"]: ex_r = tr["sl_r"]
+                        elif tgt_r > 0 and hi_r >= tgt_r: ex_r = tgt_r
+                        elif tgt_r <= 0:
+                            if 1.5 <= hi_r < 2.0 and not tr["l15"]:
+                                tr["l15"] = True; tr["sl_r"] = max(tr["sl_r"], 0.5)
+                            if hi_r >= 1.0:
+                                tr["sl_r"] = max(tr["sl_r"], float(int(hi_r) - 1))
+                        if ex_r is None and tm >= "15:20": ex_r = cl_r
+                        if ex_r is not None:
+                            bars = max(1, k - tr["ek"])
+                            pnl = (ex_r * tr["risk"] * 0.50 * lot) - (bars * 0.15 * lot) - 55.0
+                            tk += 1; p1 += pnl
+                            if pnl > 0: wins += 1; cur_ls = 0
+                            else: cur_ls += 1; max_ls = max(max_ls, cur_ls)
+                            break
+        wr = (wins * 100.0 / tk) if tk else 0.0
+        return tk, wr, max_ls, p1
+
+    out = ["<b>YEAR 2025: 5-MIN ORB TEST (ATM | 1 Lot)</b>"]
+    for lbl, tr_v, cs in [
+        ("1) ORB 1:1 Target (Full SL)", 1.0, 0.0),
+        ("2) ORB 1:1.5 Target (Full SL)", 1.5, 0.0),
+        ("3) ORB 1:2 Target (Full SL)", 2.0, 0.0),
+        ("4) ORB 1:2 Target (0.25% Cap)", 2.0, 0.0025),
+        ("5) ORB Trailing (1:1 BE + 2R+)", 0.0, 0.0025),
+    ]:
+        tk, wr, mls, p1 = sim_orb(tr_v, cs)
+        out.append(f"\n<b>{lbl}</b>\nT:{tk} | Win:{wr:.0f}% | MaxSL:{mls} | 1L:₹{p1:+,.0f}")
     return "\n".join(out)
