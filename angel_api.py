@@ -451,7 +451,7 @@ def _run_1y_live_inner():
 
     data = {}
     all_dts = set()
-    for nm, lot in [("NIFTY", 65), ("SENSEX", 20)]:
+    for nm, lot in [("NIFTY 50", 65), ("BANKNIFTY", 30), ("FINNIFTY", 65), ("SENSEX", 20)]:
         r = fetch_26(nm)
         if not r:
             continue
@@ -557,9 +557,8 @@ def _run_1y_live_inner():
         return tk, wr, max_ls, p1
 
     rng_s = f"{all_dts[0].strftime('%m-%d')}..{all_dts[-1].strftime('%m-%d')}"
-    ni_d = len({x[0].date() for x in data["NIFTY"][1]}) if "NIFTY" in data else 0
-    sx_d = len({x[0].date() for x in data["SENSEX"][1]}) if "SENSEX" in data else 0
-    out = [f"<b>YEAR 2026: 1:1 BE -> BIG TGT ({rng_s})</b>\nNI:{ni_d}d | SX:{sx_d}d"]
+    dc = {k: len({x[0].date() for x in data[k][1]}) if k in data else 0 for k in ("NIFTY 50", "BANKNIFTY", "FINNIFTY", "SENSEX")}
+    out = [f"<b>YEAR 2026: 4-IDX 1:1 BE -> BIG TGT ({rng_s})</b>\nNI:{dc['NIFTY 50']}d | BN:{dc['BANKNIFTY']}d | FN:{dc['FINNIFTY']}d | SX:{dc['SENSEX']}d"]
     for lbl, m in [
         ("A) 5m 3-CANDLE ORB (09:15-09:30)", "ORB3"),
         ("B) LIVE BASE (10/50 ADX14+)", "LIVE"),
