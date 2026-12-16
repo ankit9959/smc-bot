@@ -370,29 +370,43 @@ def run_1y_live():
         return f'ERR: {e}'
 
 def _run_1y_live_inner():
-    syms = [
-        "RELIANCE.NS", "TCS.NS", "HDFCBANK.NS", "ICICIBANK.NS", "INFY.NS",
-        "SBIN.NS", "LT.NS", "BHARTIARTL.NS", "ITC.NS", "AXISBANK.NS",
-        "KOTAKBANK.NS", "SUNPHARMA.NS", "MARUTI.NS", "M&M.NS", "NTPC.NS",
-        "BAJFINANCE.NS", "TITAN.NS", "POWERGRID.NS", "HCLTECH.NS", "TRENT.NS",
-    ]
+    ak, _, _, _, px = _cfg()
+    jwt, _ = ensure_login()
+    if not jwt:
+        return "ERR: Angel login failed."
 
-    def fetch_5y(sym):
-        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range=5y&interval=1d"
-        try:
-            r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15).json()
-            res = r["chart"]["result"][0]
-            ts = res["timestamp"]
-            q = res["indicators"]["quote"][0]
-            rows = []
-            for t, o, h, l, c in zip(ts, q["open"], q["high"], q["low"], q["close"]):
-                if o is None or h is None or l is None or c is None:
-                    continue
-                d = datetime.fromtimestamp(t, IST).strftime("%Y-%m-%d")
-                rows.append((d, float(o), float(h), float(l), float(c)))
-            return rows
-        except Exception:
+    def fetch_26(nm):
+        tok = IDX_TOKS.get(nm)
+        if not tok:
             return []
+        exch = "BSE" if nm == "SENSEX" else "NSE"
+        cur = datetime(2026, 1, 1, 9, 15, tzinfo=IST)
+        end = datetime(2026, 12, 16, 15, 30, tzinfo=IST)
+        rows, seen = [], set()
+        while cur < end:
+            nxt = min(cur + timedelta(days=28), end)
+            p = {
+                "exchange": exch,
+                "symboltoken": tok,
+                "interval": "FIVE_MINUTE",
+                "fromdate": cur.strftime("%Y-%m-%d 09:15"),
+                "todate": nxt.strftime("%Y-%m-%d 15:30"),
+            }
+            for _ in range(3):
+                try:
+                    r = requests.post(CANDLE_URL, headers=_hdr(ak, jwt), json=p, proxies=px, timeout=15).json()
+                    for x in (r.get("data") or []):
+                        ts = int(datetime.fromisoformat(x[0]).timestamp())
+                        if ts not in seen:
+                            seen.add(ts)
+                            rows.append((datetime.fromtimestamp(ts, IST), float(x[2]), float(x[3]), float(x[4])))
+                    break
+                except Exception:
+                    time.sleep(0.8)
+            time.sleep(0.35)
+            cur = nxt + timedelta(days=1)
+        rows.sort(key=lambda z: z[0])
+        return rows
 
     def ema_l(vals, n):
         out, e, k = [], None, 2.0 / (n + 1)
@@ -401,107 +415,153 @@ def _run_1y_live_inner():
             out.append(e)
         return out
 
-    nifty_rows = fetch_5y("^NSEI")
-    nifty_map = {}
-    if nifty_rows:
-        ne200 = ema_l([r[4] for r in nifty_rows], 200)
-        for (d, _, _, _, c), e2 in zip(nifty_rows, ne200):
-            nifty_map[d] = c > e2
+    def adx_l(rows, n=14):
+        trs, pdms, ndms = [], [], []
+        for i, (_, h, l, c) in enumerate(rows):
+            if i == 0:
+                trs.append(h - l); pdms.append(0.0); ndms.append(0.0)
+            else:
+                _, ph, pl, pc = rows[i - 1]
+                trs.append(max(h - l, abs(h - pc), abs(l - pc)))
+                up, dn = h - ph, pl - l
+                pdms.append(up if up > dn and up > 0 else 0.0)
+                ndms.append(dn if dn > up and dn > 0 else 0.0)
+        out = [0.0] * len(rows)
+        if len(rows) < n * 2:
+            return out
+        atr = sum(trs[1:n+1]) / n
+        pdm = sum(pdms[1:n+1]) / n
+        ndm = sum(ndms[1:n+1]) / n
+        dxs, adx = [], 0.0
+        for i in range(n + 1, len(rows)):
+            atr = (atr * (n - 1) + trs[i]) / n
+            pdm = (pdm * (n - 1) + pdms[i]) / n
+            ndm = (ndm * (n - 1) + ndms[i]) / n
+            pdi = 100 * pdm / atr if atr > 0 else 0.0
+            ndi = 100 * ndm / atr if atr > 0 else 0.0
+            dx = 100 * abs(pdi - ndi) / (pdi + ndi) if (pdi + ndi) > 0 else 0.0
+            dxs.append(dx)
+            if len(dxs) >= n:
+                adx = sum(dxs) / n if len(dxs) == n else (adx * (n - 1) + dx) / n
+                out[i] = adx
+        return out
 
-    stocks, all_dates = {}, set()
-    for s in syms:
-        rows = fetch_5y(s)
-        if len(rows) < 250:
+    data = {}
+    all_dts = set()
+    for nm, lot in [("NIFTY", 65), ("SENSEX", 20)]:
+        r = fetch_26(nm)
+        if not r:
             continue
-        cs = [r[4] for r in rows]
-        e20, e50, e200 = ema_l(cs, 20), ema_l(cs, 50), ema_l(cs, 200)
-        dmap = {}
-        for idx, (d, o, h, l, c) in enumerate(rows):
-            h60 = max(rows[x][2] for x in range(max(0, idx - 60), idx)) if idx > 0 else h
-            dmap[d] = (idx, o, h, l, c, e20[idx], e50[idx], e200[idx], h60)
-            if "2023-01-01" <= d <= "2026-12-31":
-                all_dates.add(d)
-        stocks[s] = (rows, dmap)
+        cs = [x[3] for x in r]
+        e9, e10, e21, e50, e200 = ema_l(cs, 9), ema_l(cs, 10), ema_l(cs, 21), ema_l(cs, 50), ema_l(cs, 200)
+        adx = adx_l(r, 14)
+        bdt = {}
+        orb = {}
+        for k, (dt, h, l, c) in enumerate(r):
+            d = dt.strftime("%Y-%m-%d")
+            tm = dt.strftime("%H:%M")
+            if tm in ("09:15", "09:20", "09:25"):
+                oh, ol = orb.get(d, (-1e9, 1e9))
+                orb[d] = (max(oh, h), min(ol, l))
+            bdt[dt] = (k, h, l, c, e9[k], e10[k], e21[k], e50[k], e200[k], adx[k])
+            all_dts.add(dt)
+        data[nm] = (lot, r, bdt, orb)
 
-    dates = sorted(all_dates)
-    if not dates:
-        return "ERR: Yahoo Finance 5Y data fetch failed."
+    all_dts = sorted(all_dts)
+    if not all_dts:
+        return "ERR: No 2026 data fetched."
+    wl = [("09:20", "10:30"), ("13:30", "14:30")]
 
-    def sim_swing(mode):
-        cap = 100000.0
-        peak = cap
-        max_dd = 0.0
-        pos = {}
-        yr_stats = {y: {"t": 0, "w": 0, "pnl": 0.0} for y in ("2023", "2024", "2025", "2026")}
-        for d in dates:
-            yr = d[:4]
-            mkt_ok = nifty_map.get(d, True)
-            for s in list(pos.keys()):
-                row = stocks[s][1].get(d)
+    def sim_rr(mode, rr_tgt):
+        active, done_d, cur_d = {}, set(), None
+        tk = wins = cur_ls = max_ls = 0
+        p1 = 0.0
+        for dt in all_dts:
+            day = dt.strftime("%Y-%m-%d")
+            if day != cur_d:
+                cur_d = day; done_d.clear()
+            tm = dt.strftime("%H:%M")
+            wd = dt.weekday()
+            for nm, (lot, rows, bdt, orb) in data.items():
+                row = bdt.get(dt)
                 if not row:
                     continue
-                idx, o, h, l, c, e20, e50, e200, h60 = row
-                ent, sl, tgt, alloc = pos[s]
-                ex = None
-                if l <= sl:
-                    ex = sl
-                elif tgt and h >= tgt:
-                    ex = tgt
-                elif mode in ("PB_TRAIL", "BO_TRAIL") and c < e20 and c > ent * 1.02:
-                    ex = c
-                elif mode in ("PB_TRAIL", "BO_TRAIL") and c < e50:
-                    ex = c
-                if ex is not None:
-                    ret = (ex - ent) / ent - 0.0025
-                    pnl = alloc * ret
-                    cap += pnl
-                    peak = max(peak, cap)
-                    max_dd = max(max_dd, (peak - cap) / peak * 100.0)
-                    yr_stats[yr]["t"] += 1
-                    if pnl > 0:
-                        yr_stats[yr]["w"] += 1
-                    yr_stats[yr]["pnl"] += pnl
-                    del pos[s]
-            if not mkt_ok or len(pos) >= 5:
-                continue
-            for s, (rows, dmap) in stocks.items():
-                if len(pos) >= 5 or s in pos:
-                    continue
-                row = dmap.get(d)
-                if not row:
-                    continue
-                idx, o, h, l, c, e20, e50, e200, h60 = row
-                if idx < 205:
-                    continue
-                prow = dmap.get(rows[idx - 1][0])
-                if not prow:
-                    continue
-                _, _, ph, pl, pc, pe20, _, _, _ = prow
-                buy = False
-                if mode in ("PB_FIX", "PB_TRAIL"):
-                    if c > e200 and e20 > e50 and pl <= pe20 * 1.005 and c > ph and c > e20:
-                        buy = True
-                elif mode == "BO_TRAIL":
-                    if c > e200 and e20 > e50 and c > h60 and c > o:
-                        buy = True
-                if buy:
-                    alloc = cap * 0.20
-                    sl = c * 0.94
-                    tgt = c * 1.15 if mode == "PB_FIX" else None
-                    pos[s] = (c, sl, tgt, alloc)
-        tot_ret = (cap - 100000.0) / 1000.0
-        return cap, tot_ret, max_dd, yr_stats
+                k, h, l, c, e9, e10, e21, e50, e200, adx = row
+                if nm in active:
+                    tr = active[nm]; rk, ent = tr["risk"], tr["ent"]
+                    hi_r, lo_r, cl_r = ((h-ent)/rk, (l-ent)/rk, (c-ent)/rk) if tr["sig"]=="CE" else ((ent-l)/rk, (ent-h)/rk, (ent-c)/rk)
+                    ex_r = None
+                    if lo_r <= tr["sl_r"]:
+                        ex_r = tr["sl_r"]
+                    elif hi_r >= rr_tgt:
+                        ex_r = rr_tgt
+                    else:
+                        if hi_r >= 1.0:
+                            tr["sl_r"] = max(tr["sl_r"], 0.0)
+                        if tm >= "15:20":
+                            ex_r = cl_r
+                    if ex_r is not None:
+                        bars = max(1, k - tr["ek"])
+                        pnl = (ex_r * rk * 0.35 * lot) - (bars * 0.15 * lot) - 55.0
+                        tk += 1; p1 += pnl
+                        if pnl > 0: wins += 1; cur_ls = 0
+                        else: cur_ls += 1; max_ls = max(max_ls, cur_ls)
+                        del active[nm]
 
-    out = [f"<b>EQUITY SWING 4Y ({len(stocks)} Stocks | Base ₹1L)</b>"]
+                if nm in active or nm in done_d or k < 205:
+                    continue
+                sig = sl = None
+                if mode == "ORB3":
+                    if tm < "09:30" or tm > "14:30" or day not in orb:
+                        continue
+                    oh, ol = orb[day]
+                    if oh <= ol:
+                        continue
+                    if c > oh:
+                        sig, sl = "CE", ol
+                    elif c < ol:
+                        sig, sl = "PE", oh
+                elif mode == "LIVE":
+                    if not any(a <= tm <= b for a, b in wl) or adx < 14.0:
+                        continue
+                    prow = bdt.get(rows[k - 1][0])
+                    if not prow:
+                        continue
+                    pe10, pe50 = prow[5], prow[7]
+                    sig = "CE" if (pe10 <= pe50 and e10 > e50 and c > e200) else ("PE" if (pe10 >= pe50 and e10 < e50 and c < e200) else None)
+                    if sig:
+                        sl = min(rows[x][2] for x in range(k-5, k+1)) if sig=="CE" else max(rows[x][1] for x in range(k-5, k+1))
+                elif mode == "EMA921":
+                    if wd in (0, 3) or not any(a <= tm <= b for a, b in wl):
+                        continue
+                    prow = bdt.get(rows[k - 1][0])
+                    if not prow:
+                        continue
+                    pe9, pe21 = prow[4], prow[6]
+                    sig = "CE" if (pe9 <= pe21 and e9 > e21 and c > e200) else ("PE" if (pe9 >= pe21 and e9 < e21 and c < e200) else None)
+                    if sig:
+                        sl = min(rows[x][2] for x in range(k-5, k+1)) if sig=="CE" else max(rows[x][1] for x in range(k-5, k+1))
+
+                if not sig:
+                    continue
+                rk = abs(c - sl)
+                if rk <= 0 or rk / c < 0.0005:
+                    continue
+                rk = min(rk, c * 0.0025)
+                done_d.add(nm)
+                active[nm] = {"sig": sig, "ent": c, "risk": rk, "ek": k, "sl_r": -1.0}
+        wr = (wins * 100.0 / tk) if tk else 0.0
+        return tk, wr, max_ls, p1
+
+    rng_s = f"{all_dts[0].strftime('%m-%d')}..{all_dts[-1].strftime('%m-%d')}"
+    out = [f"<b>YEAR 2026: 1:1 BE -> BIG TARGETS ({rng_s})</b>"]
     for lbl, m in [
-        ("1) 20EMA PULLBACK (6% SL / 15% TGT)", "PB_FIX"),
-        ("2) 20EMA PULLBACK (6% SL / TRAIL)", "PB_TRAIL"),
-        ("3) 60D BREAKOUT (6% SL / TRAIL)", "BO_TRAIL"),
+        ("A) 5m 3-CANDLE ORB (09:15-09:30)", "ORB3"),
+        ("B) LIVE BASE (10/50 ADX14+)", "LIVE"),
+        ("C) 9/21 EMA (MON+THU OFF)", "EMA921"),
     ]:
-        cap, tot_ret, dd, ys = sim_swing(m)
-        out.append(f"\n<b>{lbl}</b>\n4Y: {tot_ret:+.1f}% | ₹{cap:,.0f} | MaxDD:{dd:.1f}%")
-        for y in ("2023", "2024", "2025", "2026"):
-            st = ys[y]
-            wr = (st["w"] * 100.0 / st["t"]) if st["t"] else 0.0
-            out.append(f"{y}: T:{st['t']} | W:{wr:.0f}% | ₹{st['pnl']:+,.0f}")
+        out.append(f"\n<b>{lbl}</b>")
+        for rr in (1.0, 2.0, 3.0, 5.0, 10.0, 20.0):
+            tk, wr, mls, p1 = sim_rr(m, rr)
+            out.append(f"1:{int(rr)} | T:{tk} | W:{wr:.0f}% | SL:{mls} | ₹{p1:+,.0f}")
     return "\n".join(out)
