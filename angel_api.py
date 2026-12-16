@@ -228,7 +228,7 @@ def fetch_1y_5m(idx_name):
     ak, _, _, _, px = _cfg()
     jwt, _ = ensure_login()
     if not jwt: return []
-    end = datetime(2025, 12, 31, 15, 30, tzinfo=IST)
+    end = datetime(2026, 12, 16, 15, 30, tzinfo=IST)
     all_rows, seen = [], set()
     for k in range(12, 0, -1):
         f_dt = end - timedelta(days=k * 30)
@@ -381,7 +381,7 @@ def _run_1y_live_inner():
         if not tok:
             return []
         exch = "BSE" if nm == "SENSEX" else "NSE"
-        cur = datetime(2025, 1, 1, 9, 15, tzinfo=IST)
+        cur = datetime(2026, 1, 1, 9, 15, tzinfo=IST)
         end = datetime(2025, 12, 31, 15, 30, tzinfo=IST)
         rows, seen = [], set()
         while cur < end:
@@ -539,7 +539,7 @@ def _run_1y_live_inner():
         return tk, wr, max_ls, p1, comp_pnl, max_lots
 
     dc = {k: len({x[0].date() for x in data[k][1]}) if k in data else 0 for k in ("NIFTY 50", "BANKNIFTY", "FINNIFTY", "SENSEX")}
-    out = [f"<b>ONLY 2025: 9/21 MON+THU OFF ADX21+ (1:1..1:20)</b>\nNI:{dc['NIFTY 50']}d | BN:{dc['BANKNIFTY']}d | FN:{dc['FINNIFTY']}d | SX:{dc['SENSEX']}d"]
+    out = [f"<b>ONLY 2026: 9/21 MON+THU OFF ADX21+ (1:1..1:20)</b>\nNI:{dc['NIFTY 50']}d | BN:{dc['BANKNIFTY']}d | FN:{dc['FINNIFTY']}d | SX:{dc['SENSEX']}d"]
     for rr in range(1, 21):
         tk, wr, mls, p1, cp, ml = sim_25("9_21", 21.0, (0, 3), float(rr), False)
         out.append(f"1:{rr} | W:{wr:.0f}% | SL:{mls} | 1L:₹{p1:+,.0f} | Cp:₹{cp:+,.0f}({ml}L)")
