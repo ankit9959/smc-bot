@@ -686,18 +686,49 @@ def _run_1y_live_inner():
         wr = (wins * 100.0 / tk) if tk else 0.0
         return tk, wr, max_ls, p1
     wl = [("09:20", "10:30"), ("13:30", "14:30")]
-    def run_flt(flt_fn):
+    # Build NIFTY gap map from Angel One data + Yahoo US/VIX maps
+    ni_rows = data["NIFTY 50"][2]
+    ni_days = {}
+    for dt0, h0, l0, c0 in ni_rows:
+        d0 = dt0.strftime("%Y-%m-%d")
+        if d0 not in ni_days:
+            ni_days[d0] = [c0, c0]  # [first_c, last_c]
+        else:
+            ni_days[d0][1] = c0
+    s_nd = sorted(ni_days.keys())
+    ni_gap = {s_nd[i]: (ni_days[s_nd[i]][0] - ni_days[s_nd[i-1]][1]) / ni_days[s_nd[i-1]][1] for i in range(1, len(s_nd))}
+
+    def y_daily(sym):
+        m = {}
+        try:
+            u = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?period1=1734300000&period2=1767300000&interval=1d"
+            r = requests.get(u, headers={"User-Agent": "Mozilla/5.0"}, timeout=8).json()
+            res = r["chart"]["result"][0]
+            ts = res["timestamp"]
+            cl = res["indicators"]["quote"][0]["close"]
+            pts = [(datetime.fromtimestamp(t, IST).strftime("%Y-%m-%d"), c) for t, c in zip(ts, cl) if c]
+            for i in range(1, len(pts)):
+                m[pts[i][0]] = (pts[i][1], (pts[i][1] - pts[i-1][1]) / pts[i-1][1])
+        except Exception:
+            pass
+        return m
+
+    us_m = y_daily("%5EGSPC")
+    vx_m = y_daily("%5EINDIAVIX")
+    us_days = sorted(us_m.keys())
+    us_prev = {d: next((us_m[u][1] for u in reversed(us_days) if u < d), None) for d in s_nd}
+    vx_days = sorted(vx_m.keys())
+    vx_prev = {d: next((vx_m[v][0] for v in reversed(vx_days) if v < d), None) for d in s_nd}
+
+    def run_flt(day_flt=None, sig_flt=None):
         active, done_d, cur_d = {}, set(), None
         tk = wins = cur_ls = max_ls = 0
         p1 = 0.0
         for dt in all_dts:
             day = dt.strftime("%Y-%m-%d")
-            if day < "2025-01-01" or day > "2025-12-31":
-                continue
-            if day != cur_d:
-                cur_d = day; done_d.clear()
+            if day < "2025-01-01" or day > "2025-12-31": continue
+            if day != cur_d: cur_d = day; done_d.clear()
             tm = dt.strftime("%H:%M")
-            wd = dt.weekday()
             for nm, (lot, _, rows, bdt) in data.items():
                 row = bdt.get(dt)
                 if not row: continue
@@ -719,13 +750,14 @@ def _run_1y_live_inner():
                         else: cur_ls += 1; max_ls = max(max_ls, cur_ls)
                         del active[nm]
                 if nm in active or nm in done_d or k < 205: continue
-                if not flt_fn(nm, dt, day, wd): continue
+                if day_flt and not day_flt(day): continue
                 if not any(a <= tm <= b for a, b in wl) or adx < 14.0: continue
                 prow = bdt.get(rows[k - 1][0])
                 if not prow: continue
                 pe10, pe50 = prow[4], prow[5]
                 sig = "CE" if (pe10 <= pe50 and e10 > e50 and c > e200) else ("PE" if (pe10 >= pe50 and e10 < e50 and c < e200) else None)
                 if not sig: continue
+                if sig_flt and not sig_flt(day, sig): continue
                 sl = min(rows[x][2] for x in range(k-5, k+1)) if sig=="CE" else max(rows[x][1] for x in range(k-5, k+1))
                 rk = abs(c - sl)
                 if rk <= 0 or rk / c < 0.0005: continue
@@ -734,27 +766,16 @@ def _run_1y_live_inner():
                 active[nm] = {"sig": sig, "ent": c, "risk": rk, "ek": k, "sl_r": -1.0}
         wr = (wins * 100.0 / tk) if tk else 0.0
         return tk, wr, max_ls, p1
-    def is_exp0(nm, dt, day, wd):
-        if nm == "NIFTY 50": return wd == (3 if day < "2025-09-01" else 1)
-        if nm == "SENSEX": return wd == (1 if day < "2025-09-01" else 3)
-        return False
-    def is_exp3(nm, dt, day, wd):
-        if nm == "NIFTY 50": return wd in ((1, 2, 3) if day < "2025-09-01" else (4, 0, 1))
-        if nm == "SENSEX": return wd in ((4, 0, 1) if day < "2025-09-01" else (1, 2, 3))
-        return False
-    def is_exp3_all(nm, dt, day, wd):
-        return is_exp3(nm, dt, day, wd) or (nm in ("BANKNIFTY", "FINNIFTY") and dt.day >= 22)
-    ni_r = data["NIFTY 50"][2]; ndays = len({d.date() for d in all_dts if d.year == 2025}); out = [f"<b>YEAR 2025 ({ndays} Days | NI:{len(ni_r)}c {ni_r[0][0].strftime('%m-%d')}..{ni_r[-1][0].strftime('%m-%d')})</b>"]
-    for lbl, fn in [
-        ("1) ONLY EXPIRY DAY (NI+SX)", is_exp0),
-        ("2) EXPIRY + 2 DAYS BEFORE (NI+SX)", is_exp3),
-        ("3) EXPIRY + 2 DAYS BEFORE (ALL 4)", is_exp3_all),
-        ("4) MON ONLY (ALL 4)", lambda nm, dt, d, w: w == 0),
-        ("5) TUE ONLY (ALL 4)", lambda nm, dt, d, w: w == 1),
-        ("6) WED ONLY (ALL 4)", lambda nm, dt, d, w: w == 2),
-        ("7) THU ONLY (ALL 4)", lambda nm, dt, d, w: w == 3),
-        ("8) FRI ONLY (ALL 4)", lambda nm, dt, d, w: w == 4),
-    ]:
-        tk, wr, mls, p1 = run_flt(fn)
+
+    out = [f"<b>YEAR 2025: GAP / US / VIX FILTERS (US:{len(us_m)}d | VIX:{len(vx_m)}d)</b>"]
+    tests = [
+        ("1) BASE LIVE (ADX 14+)", None, None),
+        ("2) GAP SIDE (GapUp=CE | GapDn=PE)", None, lambda d, s: (ni_gap.get(d, 0) > 0 and s == "CE") or (ni_gap.get(d, 0) < 0 and s == "PE")),
+        ("3) SMALL GAP ONLY (<=0.4%)", lambda d: abs(ni_gap.get(d, 0)) <= 0.004, None),
+        ("4) US S&amp;P500 SIDE (US+=CE | US-=PE)", None, lambda d, s: us_prev.get(d) is not None and ((us_prev[d] > 0 and s == "CE") or (us_prev[d] < 0 and s == "PE"))),
+        ("5) INDIA VIX >= 13", lambda d: (vx_prev.get(d) or 0) >= 13.0, None),
+    ]
+    for lbl, df, sf in tests:
+        tk, wr, mls, p1 = run_flt(df, sf)
         out.append(f"\n<b>{lbl}</b>\nT:{tk} | W:{wr:.0f}% | MaxSL:{mls} | 1L:₹{p1:+,.0f}")
     return "\n".join(out)
