@@ -375,18 +375,17 @@ def _run_1y_live_inner():
     if not jwt:
         return "ERR: Angel login failed."
 
-    last_err = 'none'
-    def fetch_25(nm):
-        nonlocal jwt, last_err
+    def fetch_dec26(nm):
+        nonlocal jwt
         tok = IDX_TOKS.get(nm)
         if not tok:
             return []
         exch = "BSE" if nm == "SENSEX" else "NSE"
-        cur = datetime(2025, 1, 1, 9, 15, tzinfo=IST)
-        end = datetime(2025, 12, 31, 15, 30, tzinfo=IST)
+        cur = datetime(2026, 11, 15, 9, 15, tzinfo=IST)
+        end = datetime(2026, 12, 16, 15, 30, tzinfo=IST)
         rows, seen = [], set()
         while cur < end:
-            nxt = min(cur + timedelta(days=28), end)
+            nxt = min(cur + timedelta(days=20), end)
             p = {
                 "exchange": exch,
                 "symboltoken": tok,
@@ -405,155 +404,118 @@ def _run_1y_live_inner():
                                 seen.add(ts)
                                 rows.append((datetime.fromtimestamp(ts, IST), float(x[2]), float(x[3]), float(x[4])))
                         break
-                    else:
-                        last_err = str(r.get("message") or r.get("errorcode") or "empty")[:40]
-                        if "token" in last_err.lower() or "session" in last_err.lower():
-                            jn, _ = ensure_login(force=True)
-                            if jn: jwt = jn
-                except Exception as e:
-                    last_err = str(e)[:40]
-                time.sleep(1.5)
-            time.sleep(0.55)
+                except Exception:
+                    pass
+                time.sleep(1.0)
+            time.sleep(0.35)
             cur = nxt + timedelta(days=1)
         rows.sort(key=lambda z: z[0])
         return rows
 
-    def ema_l(vals, n):
-        out, e, k = [], None, 2.0 / (n + 1)
-        for v in vals:
-            e = v if e is None else v * k + e * (1 - k)
-            out.append(e)
-        return out
-
-    def adx_l(rows, n=14):
-        trs, pdms, ndms = [], [], []
-        for i, (_, h, l, c) in enumerate(rows):
-            if i == 0:
-                trs.append(h - l); pdms.append(0.0); ndms.append(0.0)
+    def supertrend(rows, length=100, factor=2.0):
+        n = len(rows)
+        if n < length + 5:
+            return [0] * n
+        trs = [rows[0][1] - rows[0][2]]
+        for i in range(1, n):
+            _, h, l, _ = rows[i]
+            pc = rows[i - 1][3]
+            trs.append(max(h - l, abs(h - pc), abs(l - pc)))
+        atrs = [0.0] * n
+        atrs[length - 1] = sum(trs[:length]) / length
+        for i in range(length, n):
+            atrs[i] = (atrs[i - 1] * (length - 1) + trs[i]) / length
+        fub, flb, dirs = [0.0] * n, [0.0] * n, [1] * n
+        for i in range(length - 1, n):
+            _, h, l, c = rows[i]
+            hl2 = (h + l) * 0.5
+            bub = hl2 + factor * atrs[i]
+            blb = hl2 - factor * atrs[i]
+            if i == length - 1:
+                fub[i], flb[i] = bub, blb
+                dirs[i] = 1 if c >= hl2 else -1
             else:
-                _, ph, pl, pc = rows[i - 1]
-                trs.append(max(h - l, abs(h - pc), abs(l - pc)))
-                up, dn = h - ph, pl - l
-                pdms.append(up if up > dn and up > 0 else 0.0)
-                ndms.append(dn if dn > up and dn > 0 else 0.0)
-        out = [0.0] * len(rows)
-        if len(rows) < n * 2:
-            return out
-        atr = sum(trs[1:n+1]) / n
-        pdm = sum(pdms[1:n+1]) / n
-        ndm = sum(ndms[1:n+1]) / n
-        dxs, adx = [], 0.0
-        for i in range(n + 1, len(rows)):
-            atr = (atr * (n - 1) + trs[i]) / n
-            pdm = (pdm * (n - 1) + pdms[i]) / n
-            ndm = (ndm * (n - 1) + ndms[i]) / n
-            pdi = 100 * pdm / atr if atr > 0 else 0.0
-            ndi = 100 * ndm / atr if atr > 0 else 0.0
-            dx = 100 * abs(pdi - ndi) / (pdi + ndi) if (pdi + ndi) > 0 else 0.0
-            dxs.append(dx)
-            if len(dxs) >= n:
-                adx = sum(dxs) / n if len(dxs) == n else (adx * (n - 1) + dx) / n
-                out[i] = adx
-        return out
-
-    data, all_dts = {}, set()
-    for nm, lot in [("NIFTY 50", 65), ("BANKNIFTY", 30), ("FINNIFTY", 65), ("SENSEX", 20)]:
-        r = fetch_25(nm)
-        if not r:
-            continue
-        cs = [x[3] for x in r]
-        e9, e10, e21, e50, e200 = ema_l(cs, 9), ema_l(cs, 10), ema_l(cs, 21), ema_l(cs, 50), ema_l(cs, 200)
-        adx = adx_l(r, 14)
-        bdt = {}
-        for k, (dt, h, l, c) in enumerate(r):
-            bdt[dt] = (k, h, l, c, e9[k], e10[k], e21[k], e50[k], e200[k], adx[k])
-            all_dts.add(dt)
-        data[nm] = (lot, r, bdt)
-
-    all_dts = sorted(all_dts)
-    if not all_dts:
-        return f"ERR: No 2026 data ({last_err})."
-    wl = [("09:20", "10:30"), ("13:30", "14:30")]
-
-    def sim_25(ema_pair, min_adx, off_days, rr_tgt, trail_mode):
-        active, done_d, cur_d = {}, set(), None
-        tk = wins = cur_ls = max_ls = 0
-        p1 = 0.0
-        cap = 20000.0
-        max_lots = 1
-        for dt in all_dts:
-            day = dt.strftime("%Y-%m-%d")
-            if day != cur_d:
-                cur_d = day; done_d.clear()
-            tm = dt.strftime("%H:%M")
-            wd = dt.weekday()
-            for nm, (lot, rows, bdt) in data.items():
-                row = bdt.get(dt)
-                if not row:
-                    continue
-                k, h, l, c, e9, e10, e21, e50, e200, adx = row
-                if nm in active:
-                    tr = active[nm]; rk, ent = tr["risk"], tr["ent"]
-                    hi_r, lo_r, cl_r = ((h-ent)/rk, (l-ent)/rk, (c-ent)/rk) if tr["sig"]=="CE" else ((ent-l)/rk, (ent-h)/rk, (ent-c)/rk)
-                    ex_r = None
-                    if lo_r <= tr["sl_r"]:
-                        ex_r = tr["sl_r"]
-                    elif rr_tgt and hi_r >= rr_tgt:
-                        ex_r = rr_tgt
-                    else:
-                        if trail_mode:
-                            if hi_r >= 2.0: tr["sl_r"] = max(tr["sl_r"], float(int(hi_r - 1)))
-                            elif hi_r >= 1.0: tr["sl_r"] = max(tr["sl_r"], 0.0)
-                        else:
-                            if hi_r >= 1.0: tr["sl_r"] = max(tr["sl_r"], 0.0)
-                        if tm >= "15:20":
-                            ex_r = cl_r
-                    if ex_r is not None:
-                        bars = max(1, k - tr["ek"])
-                        pnl = (ex_r * rk * 0.35 * lot) - (bars * 0.15 * lot) - 55.0
-                        tk += 1; p1 += pnl
-                        cap += pnl * tr["lots"]
-                        if pnl > 0: wins += 1; cur_ls = 0
-                        else: cur_ls += 1; max_ls = max(max_ls, cur_ls)
-                        del active[nm]
-
-                if nm in active or nm in done_d or k < 205:
-                    continue
-                if wd in off_days or not any(a <= tm <= b for a, b in wl) or adx < min_adx:
-                    continue
-                prow = bdt.get(rows[k - 1][0])
-                if not prow:
-                    continue
-                if ema_pair == "10_50":
-                    pf, ps, cf, cs_v = prow[5], prow[7], e10, e50
+                pc = rows[i - 1][3]
+                fub[i] = bub if (bub < fub[i - 1] or pc > fub[i - 1]) else fub[i - 1]
+                flb[i] = blb if (blb > flb[i - 1] or pc < flb[i - 1]) else flb[i - 1]
+                if dirs[i - 1] == 1:
+                    dirs[i] = -1 if c < flb[i] else 1
                 else:
-                    pf, ps, cf, cs_v = prow[4], prow[6], e9, e21
-                sig = "CE" if (pf <= ps and cf > cs_v and c > e200) else ("PE" if (pf >= ps and cf < cs_v and c < e200) else None)
-                if not sig:
-                    continue
-                sl = min(rows[x][2] for x in range(k-5, k+1)) if sig=="CE" else max(rows[x][1] for x in range(k-5, k+1))
-                rk = abs(c - sl)
-                if rk <= 0 or rk / c < 0.0005:
-                    continue
-                rk = min(rk, c * 0.0025)
-                lots = max(1, min(25, int(cap // 20000.0)))
-                max_lots = max(max_lots, lots)
-                done_d.add(nm)
-                active[nm] = {"sig": sig, "ent": c, "risk": rk, "ek": k, "sl_r": -1.0, "lots": lots}
-        wr = (wins * 100.0 / tk) if tk else 0.0
-        comp_pnl = cap - 20000.0
-        return tk, wr, max_ls, p1, comp_pnl, max_lots
+                    dirs[i] = 1 if c > fub[i] else -1
+        return dirs
 
-    dc = {k: len({x[0].date() for x in data[k][1]}) if k in data else 0 for k in ("NIFTY 50", "BANKNIFTY", "FINNIFTY", "SENSEX")}
-    out = [f"<b>ONLY 2025 TRAILING (+1R:BE, +2R:+1R..)</b>\nNI:{dc['NIFTY 50']}d | BN:{dc['BANKNIFTY']}d | FN:{dc['FINNIFTY']}d | SX:{dc['SENSEX']}d"]
-    for lbl, ep, od in [
-        ("A) 9/21 MON+THU OFF", "9_21", (0, 3)),
-        ("B) 9/21 ALL 5 DAYS", "9_21", ()),
-        ("C) 10/50 MON+THU OFF", "10_50", (0, 3)),
-        ("D) 10/50 ALL 5 DAYS", "10_50", ()),
-    ]:
-        out.append(f"\n<b>{lbl}</b>")
-        for ax in (0, 14, 18, 21, 22):
-            tk, wr, mls, p1, cp, ml = sim_25(ep, float(ax), od, None, True)
-            out.append(f"ADX {ax}+ | T:{tk} | W:{wr:.0f}% | SL:{mls} | 1L:₹{p1:+,.0f} | Cp:₹{cp:+,.0f}")
+    out = ["<b>DEC 2026: SUPERTREND (100, 2) | 5m | 2 TRADES/DAY</b>"]
+    for nm in ("NIFTY 50", "BANKNIFTY", "FINNIFTY", "SENSEX"):
+        rows = fetch_dec26(nm)
+        dirs = supertrend(rows, 100, 2.0)
+        day_logs = {}
+        cur_d = None
+        cnt = 0
+        pend = None
+        pos = None
+
+        for k in range(105, len(rows)):
+            dt, h, l, c = rows[k]
+            day = dt.strftime("%Y-%m-%d")
+            tm = dt.strftime("%H:%M")
+            if day != cur_d:
+                if pos is not None and day_logs.get(cur_d) is not None:
+                    day_logs[cur_d].append(f"{pos['sig']}:1:{pos['max_r']:.1f}")
+                cur_d = day
+                cnt = 0
+                pend = None
+                pos = None
+
+            if day < "2026-12-01":
+                continue
+
+            if pos is not None:
+                ent, sl, rk, sig = pos["ent"], pos["sl"], pos["rk"], pos["sig"]
+                if sig == "CE":
+                    pos["max_r"] = max(pos["max_r"], (h - ent) / rk)
+                    hit_sl = l <= sl
+                else:
+                    pos["max_r"] = max(pos["max_r"], (ent - l) / rk)
+                    hit_sl = h >= sl
+                if hit_sl or tm >= "15:20":
+                    res_s = f"{sig}:SL(1:{pos['max_r']:.1f})" if hit_sl else f"{sig}:1:{pos['max_r']:.1f}"
+                    day_logs.setdefault(day, []).append(res_s)
+                    pos = None
+
+            if pos is None and pend is not None:
+                psig, pent, psl = pend
+                triggered = (h >= pent) if psig == "CE" else (l <= pent)
+                if triggered:
+                    rk = abs(pent - psl)
+                    if rk > 0:
+                        cnt += 1
+                        pos = {"sig": psig, "ent": pent, "sl": psl, "rk": rk, "max_r": 0.0}
+                        if psig == "CE":
+                            pos["max_r"] = max(0.0, (h - pent) / rk)
+                            if l <= psl:
+                                day_logs.setdefault(day, []).append(f"{psig}:SL(1:{pos['max_r']:.1f})")
+                                pos = None
+                        else:
+                            pos["max_r"] = max(0.0, (pent - l) / rk)
+                            if h >= psl:
+                                day_logs.setdefault(day, []).append(f"{psig}:SL(1:{pos['max_r']:.1f})")
+                                pos = None
+                    pend = None
+
+            if pos is None and cnt < 2 and "09:20" <= tm <= "15:10":
+                if dirs[k] != dirs[k - 1]:
+                    if dirs[k] == 1:
+                        pend = ("CE", h, l)
+                    else:
+                        pend = ("PE", l, h)
+
+        if pos is not None and cur_d:
+            day_logs.setdefault(cur_d, []).append(f"{pos['sig']}:1:{pos['max_r']:.1f}")
+
+        out.append(f"\n<b>{nm}</b>")
+        if not day_logs:
+            out.append("No signals in Dec 2026")
+        else:
+            for d in sorted(day_logs.keys()):
+                out.append(f"{d[5:]}: " + " | ".join(day_logs[d]))
     return "\n".join(out)
