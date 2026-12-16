@@ -370,11 +370,84 @@ def run_1y_live():
         return f'ERR: {e}'
 
 def _run_1y_live_inner():
-    from datetime import datetime
-    import time
+    ak, _, _, _, px = _cfg()
+    jwt, _ = ensure_login()
+    if not jwt:
+        return "ERR: Angel login failed."
 
-    s_dt = datetime(2025, 12, 15, 9, 15, tzinfo=IST)
-    e_dt = datetime(2026, 12, 16, 15, 30, tzinfo=IST)
+    def fetch_26(nm):
+        nonlocal jwt
+        tok = IDX_TOKS.get(nm)
+        if not tok:
+            return []
+        exch = "BSE" if nm == "SENSEX" else "NSE"
+        cur = datetime(2025, 12, 1, 9, 15, tzinfo=IST)
+        end = datetime(2026, 12, 16, 15, 30, tzinfo=IST)
+        rows, seen = [], set()
+        while cur < end:
+            nxt = min(cur + timedelta(days=28), end)
+            p = {
+                "exchange": exch,
+                "symboltoken": tok,
+                "interval": "FIVE_MINUTE",
+                "fromdate": cur.strftime("%Y-%m-%d 09:15"),
+                "todate": nxt.strftime("%Y-%m-%d 15:30"),
+            }
+            for _ in range(3):
+                try:
+                    r = requests.post(CANDLE_URL, headers=_hdr(ak, jwt), json=p, proxies=px, timeout=15).json()
+                    d_arr = r.get("data") or []
+                    if d_arr:
+                        for x in d_arr:
+                            ts = int(datetime.fromisoformat(x[0]).timestamp())
+                            if ts not in seen:
+                                seen.add(ts)
+                                rows.append((datetime.fromtimestamp(ts, IST), float(x[2]), float(x[3]), float(x[4])))
+                        break
+                except Exception:
+                    pass
+                time.sleep(1.0)
+            time.sleep(0.35)
+            cur = nxt + timedelta(days=1)
+        rows.sort(key=lambda z: z[0])
+        return rows
+
+    def calc_st(rows, length=100, mult=2.0):
+        n = len(rows)
+        if n < length + 5:
+            return []
+        trs = []
+        for i in range(n):
+            _, h, l, c = rows[i]
+            if i == 0:
+                trs.append(h - l)
+            else:
+                pc = rows[i - 1][3]
+                trs.append(max(h - l, abs(h - pc), abs(l - pc)))
+        atrs = [0.0] * n
+        atrs[length - 1] = sum(trs[:length]) / length
+        for i in range(length, n):
+            atrs[i] = (atrs[i - 1] * (length - 1) + trs[i]) / length
+        fub = [0.0] * n
+        flb = [0.0] * n
+        st_dir = [1] * n
+        for i in range(length - 1, n):
+            _, h, l, c = rows[i]
+            hl2 = (h + l) / 2.0
+            ub = hl2 + mult * atrs[i]
+            lb = hl2 - mult * atrs[i]
+            if i == length - 1:
+                fub[i], flb[i], st_dir[i] = ub, lb, 1
+            else:
+                pc = rows[i - 1][3]
+                fub[i] = ub if (ub < fub[i - 1] or pc > fub[i - 1]) else fub[i - 1]
+                flb[i] = lb if (lb > flb[i - 1] or pc < flb[i - 1]) else flb[i - 1]
+                if st_dir[i - 1] == 1:
+                    st_dir[i] = -1 if c < flb[i] else 1
+                else:
+                    st_dir[i] = 1 if c > fub[i] else -1
+        return st_dir
+
     lots = {"NIFTY 50": 65, "BANKNIFTY": 30, "FINNIFTY": 65, "SENSEX": 20}
     slots = [
         ("09:20-10:30", "09:20", "10:30"),
@@ -392,79 +465,27 @@ def _run_1y_live_inner():
                 return name
         return None
 
-    def calc_st(rows, length=100, mult=2.0):
-        n = len(rows)
-        if n < length + 5:
-            return []
-        trs = []
-        for i in range(n):
-            o, h, l, c = float(rows[i][1]), float(rows[i][2]), float(rows[i][3]), float(rows[i][4])
-            if i == 0:
-                trs.append(h - l)
-            else:
-                pc = float(rows[i - 1][4])
-                trs.append(max(h - l, abs(h - pc), abs(l - pc)))
-        atrs = [0.0] * n
-        atrs[length - 1] = sum(trs[:length]) / length
-        for i in range(length, n):
-            atrs[i] = (atrs[i - 1] * (length - 1) + trs[i]) / length
-
-        fub = [0.0] * n
-        flb = [0.0] * n
-        st_dir = [1] * n
-        for i in range(length - 1, n):
-            o, h, l, c = float(rows[i][1]), float(rows[i][2]), float(rows[i][3]), float(rows[i][4])
-            hl2 = (h + l) / 2.0
-            ub = hl2 + mult * atrs[i]
-            lb = hl2 - mult * atrs[i]
-            if i == length - 1:
-                fub[i], flb[i], st_dir[i] = ub, lb, 1
-            else:
-                pc = float(rows[i - 1][4])
-                fub[i] = ub if (ub < fub[i - 1] or pc > fub[i - 1]) else fub[i - 1]
-                flb[i] = lb if (lb > flb[i - 1] or pc < flb[i - 1]) else flb[i - 1]
-                if st_dir[i - 1] == 1:
-                    st_dir[i] = -1 if c < flb[i] else 1
-                else:
-                    st_dir[i] = 1 if c > fub[i] else -1
-        return st_dir
-
     all_trades = []
-    for sym, tok in IDX_TOKS.items():
-        exch = "BSE" if sym == "SENSEX" else "NSE"
-        rows = fetch_1y_5m(sym)
-        if not rows:
-            time.sleep(1.0)
-        rows = fetch_1y_5m(sym)
-        time.sleep(0.5)
-        if not rows:
-            continue
+    for nm in ["NIFTY 50", "BANKNIFTY", "FINNIFTY", "SENSEX"]:
+        rows = fetch_26(nm)
         st_dir = calc_st(rows, 100, 2.0)
         if not st_dir:
             continue
-        lot = lots[sym]
-
+        lot = lots[nm]
         day_map = {}
         for i in range(105, len(rows)):
-            ts = rows[i][0]
-            if isinstance(ts, (int, float)):
-                dt_o = datetime.fromtimestamp(ts, IST)
-                d_str, hm, wd = dt_o.strftime("%Y-%m-%d"), dt_o.strftime("%H:%M"), dt_o.strftime("%a")
-            elif isinstance(ts, str):
-                d_str, hm = ts[:10], ts[11:16]
-                wd = datetime.strptime(d_str, "%Y-%m-%d").strftime("%a")
-            else:
-                d_str, hm, wd = ts.strftime("%Y-%m-%d"), ts.strftime("%H:%M"), ts.strftime("%a")
+            dt, h, l, c = rows[i]
+            d_str = dt.strftime("%Y-%m-%d")
             if d_str < "2026-01-01":
                 continue
-            day_map.setdefault(d_str, []).append((i, hm, wd, float(rows[i][1]), float(rows[i][2]), float(rows[i][3]), float(rows[i][4])))
+            day_map.setdefault(d_str, []).append((i, dt.strftime("%H:%M"), dt.strftime("%a"), h, l, c))
 
         for d_str in sorted(day_map.keys()):
             bars = day_map[d_str]
             t_count = 0
             idx_b = 0
             while idx_b < len(bars) and t_count < 2:
-                i, hm, wd, o, h, l, c = bars[idx_b]
+                i, hm, wd, h, l, c = bars[idx_b]
                 if hm < "09:20" or hm >= "15:15":
                     idx_b += 1
                     continue
@@ -476,7 +497,6 @@ def _run_1y_live_inner():
                 if not sig:
                     idx_b += 1
                     continue
-
                 rk = h - l
                 if rk <= 0:
                     idx_b += 1
@@ -494,7 +514,7 @@ def _run_1y_live_inner():
                 held = 0
                 j = idx_b + 1
                 while j < len(bars):
-                    _, jm, _, jo, jh, jl, jc = bars[j]
+                    _, jm, _, jh, jl, jc = bars[j]
                     if not entered:
                         if jm >= "15:15":
                             break
@@ -506,7 +526,6 @@ def _run_1y_live_inner():
                                 break
                         j += 1
                         continue
-
                     held += 1
                     cur_sl = entry if be_on else sl
                     if sig == "CE":
@@ -527,7 +546,6 @@ def _run_1y_live_inner():
                             break
                         if not be_on and jl <= entry - 1.0 * rk:
                             be_on = True
-
                     if jm >= "15:20":
                         ex_r = ((jc - entry) / rk) if sig == "CE" else ((entry - jc) / rk)
                         break
@@ -535,7 +553,7 @@ def _run_1y_live_inner():
 
                 if entered:
                     pnl = (ex_r * rk * 0.35 * lot) - (held * 0.15 * lot) - 55.0
-                    all_trades.append((sym, sl_name, wd, ex_r, pnl))
+                    all_trades.append((nm, sl_name, wd, ex_r, pnl))
                     t_count += 1
                     idx_b = j + 1
                 else:
