@@ -376,7 +376,7 @@ def _run_1y_live_inner():
     if not jwt:
         return "Angel Login Failed"
     idxs = [("BANKNIFTY", 30, 6600.0), ("FINNIFTY", 60, 6900.0), ("NIFTY 50", 65, 6825.0), ("SENSEX", 20, 4400.0)]
-    end = datetime(2025, 12, 31, 15, 30, tzinfo=IST)
+    end = datetime(2026, 12, 16, 15, 30, tzinfo=IST)
     data = {}
     extra = {}
     for name, lot, cost1 in idxs:
@@ -767,15 +767,89 @@ def _run_1y_live_inner():
         wr = (wins * 100.0 / tk) if tk else 0.0
         return tk, wr, max_ls, p1
 
-    out = [f"<b>YEAR 2025: GAP / US / VIX FILTERS (US:{len(us_m)}d | VIX:{len(vx_m)}d)</b>"]
-    tests = [
-        ("1) BASE LIVE (ADX 14+)", None, None),
-        ("2) GAP SIDE (GapUp=CE | GapDn=PE)", None, lambda d, s: (ni_gap.get(d, 0) > 0 and s == "CE") or (ni_gap.get(d, 0) < 0 and s == "PE")),
-        ("3) SMALL GAP ONLY (Max 0.4%)", lambda d: abs(ni_gap.get(d, 0)) <= 0.004, None),
-        ("4) US S&amp;P500 SIDE (US+=CE | US-=PE)", None, lambda d, s: us_prev.get(d) is not None and ((us_prev[d] > 0 and s == "CE") or (us_prev[d] < 0 and s == "PE"))),
-        ("5) INDIA VIX 13+", lambda d: (vx_prev.get(d) or 0) >= 13.0, None),
-    ]
-    for lbl, df, sf in tests:
-        tk, wr, mls, p1 = run_flt(df, sf)
+    def run_sahil(mode):
+        active, done_d, cur_d = {}, set(), None
+        tk = wins = cur_ls = max_ls = 0
+        p1 = 0.0
+        for dt in all_dts:
+            day = dt.strftime("%Y-%m-%d")
+            if day < "2026-01-01" or day > "2026-12-31": continue
+            if day != cur_d: cur_d = day; done_d.clear()
+            tm = dt.strftime("%H:%M")
+            for nm, (lot, _, rows, bdt) in data.items():
+                row = bdt.get(dt)
+                if not row: continue
+                k, h, l, c, e10, e50, e200, adx = row
+                if nm in active:
+                    tr = active[nm]; rk, ent = tr["risk"], tr["ent"]
+                    hi_r, lo_r, cl_r = ((h-ent)/rk, (l-ent)/rk, (c-ent)/rk) if tr["sig"]=="CE" else ((ent-l)/rk, (ent-h)/rk, (ent-c)/rk)
+                    ex_r = None
+                    if lo_r <= tr["sl_r"]: ex_r = tr["sl_r"]
+                    else:
+                        if hi_r >= 2.0: tr["sl_r"] = max(tr["sl_r"], float(int(hi_r - 1)))
+                        elif hi_r >= 1.0: tr["sl_r"] = max(tr["sl_r"], 0.0)
+                        if tm >= "15:20": ex_r = cl_r
+                    if ex_r is not None:
+                        bars = max(1, k - tr["ek"])
+                        pnl = (ex_r * rk * 0.35 * lot) - (bars * 0.15 * lot) - 55.0
+                        tk += 1; p1 += pnl
+                        if pnl > 0: wins += 1; cur_ls = 0
+                        else: cur_ls += 1; max_ls = max(max_ls, cur_ls)
+                        del active[nm]
+                if nm in active or nm in done_d or k < 205: continue
+                sig = sl = None
+                if mode == "BASE":
+                    if not any(a <= tm <= b for a, b in wl) or adx < 14.0: continue
+                    prow = bdt.get(rows[k - 1][0])
+                    if not prow: continue
+                    pe10, pe50 = prow[4], prow[5]
+                    sig = "CE" if (pe10 <= pe50 and e10 > e50 and c > e200) else ("PE" if (pe10 >= pe50 and e10 < e50 and c < e200) else None)
+                    if sig:
+                        sl = min(rows[x][2] for x in range(k-5, k+1)) if sig=="CE" else max(rows[x][1] for x in range(k-5, k+1))
+                elif mode in ("SL_HUNT", "SL_HUNT_200"):
+                    if tm < "09:25" or tm > "14:45": continue
+                    sw_h = max(rows[x][1] for x in range(k-15, k))
+                    sw_l = min(rows[x][2] for x in range(k-15, k))
+                    midp = (h + l) * 0.5
+                    if h > sw_h and c < sw_h and c < midp:
+                        if mode == "SL_HUNT" or c < e200:
+                            sig, sl = "PE", h + c * 0.0003
+                    elif l < sw_l and c > sw_l and c > midp:
+                        if mode == "SL_HUNT" or c > e200:
+                            sig, sl = "CE", l - c * 0.0003
+                elif mode == "FIB":
+                    if tm < "09:30" or tm > "14:45": continue
+                    hi = max(rows[x][1] for x in range(k-20, k))
+                    lo = min(rows[x][2] for x in range(k-20, k))
+                    rng = hi - lo
+                    if rng < c * 0.0015: continue
+                    midp = (h + l) * 0.5
+                    if e10 > e50 and c > e200:
+                        f50, f618, f786 = hi - 0.50*rng, hi - 0.618*rng, hi - 0.786*rng
+                        if l <= f50 and l >= f786 and c > midp and c >= f618:
+                            sig, sl = "CE", f786
+                    elif e10 < e50 and c < e200:
+                        f50, f618, f786 = lo + 0.50*rng, lo + 0.618*rng, lo + 0.786*rng
+                        if h >= f50 and h <= f786 and c < midp and c <= f618:
+                            sig, sl = "PE", f786
+                if not sig: continue
+                rk = abs(c - sl)
+                if rk <= 0 or rk / c < 0.0005: continue
+                rk = min(rk, c * 0.0025)
+                done_d.add(nm)
+                active[nm] = {"sig": sig, "ent": c, "risk": rk, "ek": k, "sl_r": -1.0}
+        wr = (wins * 100.0 / tk) if tk else 0.0
+        return tk, wr, max_ls, p1
+
+    d26 = [d for d in all_dts if d.strftime("%Y-%m-%d") >= "2026-01-01"]
+    rng_s = f"{d26[0].strftime('%m-%d')}..{d26[-1].strftime('%m-%d')}" if d26 else "EMPTY"
+    out = [f"<b>YEAR 2026: SAHIL vs BASE ({rng_s})</b>"]
+    for lbl, m in [
+        ("1) BASE LIVE (ADX 14+)", "BASE"),
+        ("2) SAHIL: SL HUNTING (5m)", "SL_HUNT"),
+        ("3) SAHIL: SL HUNT + EMA200", "SL_HUNT_200"),
+        ("4) SAHIL: FIB 0.5-0.618", "FIB"),
+    ]:
+        tk, wr, mls, p1 = run_sahil(m)
         out.append(f"\n<b>{lbl}</b>\nT:{tk} | W:{wr:.0f}% | MaxSL:{mls} | 1L:₹{p1:+,.0f}")
     return "\n".join(out)
