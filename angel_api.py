@@ -382,8 +382,8 @@ def _run_1y_live_inner():
         if not tok:
             return []
         exch = "BSE" if nm == "SENSEX" else "NSE"
-        cur = datetime(2026, 1, 1, 9, 15, tzinfo=IST)
-        end = datetime(2026, 12, 16, 15, 30, tzinfo=IST)
+        cur = datetime(2025, 1, 1, 9, 15, tzinfo=IST)
+        end = datetime(2025, 12, 31, 15, 30, tzinfo=IST)
         rows, seen = [], set()
         while cur < end:
             nxt = min(cur + timedelta(days=28), end)
@@ -545,8 +545,15 @@ def _run_1y_live_inner():
         return tk, wr, max_ls, p1, comp_pnl, max_lots
 
     dc = {k: len({x[0].date() for x in data[k][1]}) if k in data else 0 for k in ("NIFTY 50", "BANKNIFTY", "FINNIFTY", "SENSEX")}
-    out = [f"<b>ONLY 2026: 9/21 MON+THU OFF ADX21+ (1:1..1:20)</b>\nNI:{dc['NIFTY 50']}d | BN:{dc['BANKNIFTY']}d | FN:{dc['FINNIFTY']}d | SX:{dc['SENSEX']}d"]
-    for rr in range(1, 21):
-        tk, wr, mls, p1, cp, ml = sim_25("9_21", 21.0, (0, 3), float(rr), False)
-        out.append(f"1:{rr} | W:{wr:.0f}% | SL:{mls} | 1L:₹{p1:+,.0f} | Cp:₹{cp:+,.0f}({ml}L)")
+    out = [f"<b>ONLY 2025 TRAILING (+1R:BE, +2R:+1R..)</b>\nNI:{dc['NIFTY 50']}d | BN:{dc['BANKNIFTY']}d | FN:{dc['FINNIFTY']}d | SX:{dc['SENSEX']}d"]
+    for lbl, ep, od in [
+        ("A) 9/21 MON+THU OFF", "9_21", (0, 3)),
+        ("B) 9/21 ALL 5 DAYS", "9_21", ()),
+        ("C) 10/50 MON+THU OFF", "10_50", (0, 3)),
+        ("D) 10/50 ALL 5 DAYS", "10_50", ()),
+    ]:
+        out.append(f"\n<b>{lbl}</b>")
+        for ax in (0, 14, 18, 21, 22):
+            tk, wr, mls, p1, cp, ml = sim_25(ep, float(ax), od, None, True)
+            out.append(f"ADX {ax}+ | T:{tk} | W:{wr:.0f}% | SL:{mls} | 1L:₹{p1:+,.0f} | Cp:₹{cp:+,.0f}")
     return "\n".join(out)
