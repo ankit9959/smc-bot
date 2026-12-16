@@ -375,13 +375,14 @@ def _run_1y_live_inner():
     if not jwt:
         return "ERR: Angel login failed."
 
-    def fetch_26(nm):
+    def fetch_2y(nm):
+        nonlocal jwt
         tok = IDX_TOKS.get(nm)
         if not tok:
             return []
         exch = "BSE" if nm == "SENSEX" else "NSE"
         cur = datetime(2025, 1, 1, 9, 15, tzinfo=IST)
-        end = datetime(2025, 12, 31, 15, 30, tzinfo=IST)
+        end = datetime(2026, 12, 16, 15, 30, tzinfo=IST)
         rows, seen = [], set()
         while cur < end:
             nxt = min(cur + timedelta(days=28), end)
@@ -406,7 +407,7 @@ def _run_1y_live_inner():
                 except Exception:
                     pass
                 time.sleep(1.2)
-            time.sleep(0.8)
+            time.sleep(0.35)
             cur = nxt + timedelta(days=1)
         rows.sort(key=lambda z: z[0])
         return rows
@@ -449,47 +450,42 @@ def _run_1y_live_inner():
                 out[i] = adx
         return out
 
-    data = {}
-    all_dts = set()
+    data, all_dts = {}, set()
     for nm, lot in [("NIFTY 50", 65), ("BANKNIFTY", 30), ("FINNIFTY", 65), ("SENSEX", 20)]:
-        r = fetch_26(nm)
+        r = fetch_2y(nm)
         if not r:
             continue
         cs = [x[3] for x in r]
-        e9, e10, e21, e50, e200 = ema_l(cs, 9), ema_l(cs, 10), ema_l(cs, 21), ema_l(cs, 50), ema_l(cs, 200)
+        e9, e21, e200 = ema_l(cs, 9), ema_l(cs, 21), ema_l(cs, 200)
         adx = adx_l(r, 14)
         bdt = {}
-        orb = {}
         for k, (dt, h, l, c) in enumerate(r):
-            d = dt.strftime("%Y-%m-%d")
-            tm = dt.strftime("%H:%M")
-            if tm in ("09:15", "09:20", "09:25"):
-                oh, ol = orb.get(d, (-1e9, 1e9))
-                orb[d] = (max(oh, h), min(ol, l))
-            bdt[dt] = (k, h, l, c, e9[k], e10[k], e21[k], e50[k], e200[k], adx[k])
+            bdt[dt] = (k, h, l, c, e9[k], e21[k], e200[k], adx[k])
             all_dts.add(dt)
-        data[nm] = (lot, r, bdt, orb)
+        data[nm] = (lot, r, bdt)
 
     all_dts = sorted(all_dts)
     if not all_dts:
-        return "ERR: No 2026 data fetched."
+        return "ERR: No 2Y data."
     wl = [("09:20", "10:30"), ("13:30", "14:30")]
 
-    def sim_rr(mode, rr_tgt):
+    def sim_2y(min_adx, rr_tgt):
         active, done_d, cur_d = {}, set(), None
-        tk = wins = cur_ls = max_ls = 0
-        p1 = 0.0
+        st = {"2025": [0, 0, 0, 0, 0.0], "2026": [0, 0, 0, 0, 0.0]}
         for dt in all_dts:
             day = dt.strftime("%Y-%m-%d")
+            yr = day[:4]
+            if yr not in st:
+                continue
             if day != cur_d:
                 cur_d = day; done_d.clear()
             tm = dt.strftime("%H:%M")
             wd = dt.weekday()
-            for nm, (lot, rows, bdt, orb) in data.items():
+            for nm, (lot, rows, bdt) in data.items():
                 row = bdt.get(dt)
                 if not row:
                     continue
-                k, h, l, c, e9, e10, e21, e50, e200, adx = row
+                k, h, l, c, e9, e21, e200, adx = row
                 if nm in active:
                     tr = active[nm]; rk, ent = tr["risk"], tr["ent"]
                     hi_r, lo_r, cl_r = ((h-ent)/rk, (l-ent)/rk, (c-ent)/rk) if tr["sig"]=="CE" else ((ent-l)/rk, (ent-h)/rk, (ent-c)/rk)
@@ -506,65 +502,40 @@ def _run_1y_live_inner():
                     if ex_r is not None:
                         bars = max(1, k - tr["ek"])
                         pnl = (ex_r * rk * 0.35 * lot) - (bars * 0.15 * lot) - 55.0
-                        tk += 1; p1 += pnl
-                        if pnl > 0: wins += 1; cur_ls = 0
-                        else: cur_ls += 1; max_ls = max(max_ls, cur_ls)
+                        s = st[tr["yr"]]
+                        s[0] += 1; s[4] += pnl
+                        if pnl > 0: s[1] += 1; s[2] = 0
+                        else: s[2] += 1; s[3] = max(s[3], s[2])
                         del active[nm]
 
                 if nm in active or nm in done_d or k < 205:
                     continue
-                sig = sl = None
-                if mode == "ORB3":
-                    if tm < "09:30" or tm > "14:30" or day not in orb:
-                        continue
-                    oh, ol = orb[day]
-                    if oh <= ol:
-                        continue
-                    if c > oh:
-                        sig, sl = "CE", ol
-                    elif c < ol:
-                        sig, sl = "PE", oh
-                elif mode == "LIVE":
-                    if not any(a <= tm <= b for a, b in wl) or adx < 14.0:
-                        continue
-                    prow = bdt.get(rows[k - 1][0])
-                    if not prow:
-                        continue
-                    pe10, pe50 = prow[5], prow[7]
-                    sig = "CE" if (pe10 <= pe50 and e10 > e50 and c > e200) else ("PE" if (pe10 >= pe50 and e10 < e50 and c < e200) else None)
-                    if sig:
-                        sl = min(rows[x][2] for x in range(k-5, k+1)) if sig=="CE" else max(rows[x][1] for x in range(k-5, k+1))
-                elif mode == "EMA921":
-                    if wd in (0, 3) or not any(a <= tm <= b for a, b in wl):
-                        continue
-                    prow = bdt.get(rows[k - 1][0])
-                    if not prow:
-                        continue
-                    pe9, pe21 = prow[4], prow[6]
-                    sig = "CE" if (pe9 <= pe21 and e9 > e21 and c > e200) else ("PE" if (pe9 >= pe21 and e9 < e21 and c < e200) else None)
-                    if sig:
-                        sl = min(rows[x][2] for x in range(k-5, k+1)) if sig=="CE" else max(rows[x][1] for x in range(k-5, k+1))
-
+                if wd in (0, 3) or not any(a <= tm <= b for a, b in wl) or adx < min_adx:
+                    continue
+                prow = bdt.get(rows[k - 1][0])
+                if not prow:
+                    continue
+                pe9, pe21 = prow[4], prow[5]
+                sig = "CE" if (pe9 <= pe21 and e9 > e21 and c > e200) else ("PE" if (pe9 >= pe21 and e9 < e21 and c < e200) else None)
                 if not sig:
                     continue
+                sl = min(rows[x][2] for x in range(k-5, k+1)) if sig=="CE" else max(rows[x][1] for x in range(k-5, k+1))
                 rk = abs(c - sl)
                 if rk <= 0 or rk / c < 0.0005:
                     continue
                 rk = min(rk, c * 0.0025)
                 done_d.add(nm)
-                active[nm] = {"sig": sig, "ent": c, "risk": rk, "ek": k, "sl_r": -1.0}
-        wr = (wins * 100.0 / tk) if tk else 0.0
-        return tk, wr, max_ls, p1
+                active[nm] = {"sig": sig, "ent": c, "risk": rk, "ek": k, "sl_r": -1.0, "yr": yr}
+        return st
 
-    rng_s = f"{all_dts[0].strftime('%m-%d')}..{all_dts[-1].strftime('%m-%d')}"
     dc = {k: len({x[0].date() for x in data[k][1]}) if k in data else 0 for k in ("NIFTY 50", "BANKNIFTY", "FINNIFTY", "SENSEX")}
-    out = [f"<b>YEAR 2025: 4-IDX 1:1 BE -> 1:20 ({rng_s})</b>\nNI:{dc['NIFTY 50']}d | BN:{dc['BANKNIFTY']}d | FN:{dc['FINNIFTY']}d | SX:{dc['SENSEX']}d"]
-    for lbl, m in [
-        ("B) LIVE BASE (10/50 ADX14+)", "LIVE"),
-        ("C) 9/21 EMA (MON+THU OFF)", "EMA921"),
-    ]:
-        out.append(f"\n<b>{lbl}</b>")
-        for rr in [float(x) for x in range(1, 21)]:
-            tk, wr, mls, p1 = sim_rr(m, rr)
-            out.append(f"1:{int(rr)} | T:{tk} | W:{wr:.0f}% | SL:{mls} | ₹{p1:+,.0f}")
+    out = [f"<b>2025+2026: 9/21 EMA (MON+THU OFF)</b>\nNI:{dc['NIFTY 50']}d | BN:{dc['BANKNIFTY']}d | FN:{dc['FINNIFTY']}d | SX:{dc['SENSEX']}d"]
+    for adx_v in (0, 14, 18, 21, 22):
+        out.append(f"\n<b>ADX {adx_v}+</b>")
+        for rr in (3.0, 4.0, 5.0):
+            st = sim_2y(float(adx_v), rr)
+            s25, s26 = st["2025"], st["2026"]
+            tot = s25[4] + s26[4]
+            msl = max(s25[3], s26[3])
+            out.append(f"1:{int(rr)} | 25:₹{s25[4]:+,.0f} | 26:₹{s26[4]:+,.0f} | <b>2Y:₹{tot:+,.0f}</b> (SL:{msl})")
     return "\n".join(out)
