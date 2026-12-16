@@ -379,7 +379,7 @@ def _run_1y_live_inner():
     if not tok:
         return "ERR: SENSEX token missing."
 
-    cur = datetime(2024, 12, 1, 9, 15, tzinfo=IST)
+    cur = datetime(2025, 12, 1, 9, 15, tzinfo=IST)
     end = datetime(2026, 12, 16, 15, 30, tzinfo=IST)
     rows, seen = [], set()
     while cur < end:
@@ -405,7 +405,7 @@ def _run_1y_live_inner():
             except Exception:
                 pass
             time.sleep(1.0)
-        time.sleep(0.3)
+        time.sleep(0.4)
         cur = nxt + timedelta(days=1)
     rows.sort(key=lambda z: z[0])
 
@@ -443,7 +443,7 @@ def _run_1y_live_inner():
     for i in range(105, n):
         dt, h, l, c = rows[i]
         d_str = dt.strftime("%Y-%m-%d")
-        if d_str < "2025-01-01":
+        if d_str < "2026-01-01":
             continue
         day_map.setdefault(d_str, []).append((i, dt.strftime("%H:%M"), h, l, c))
 
@@ -507,5 +507,5 @@ def _run_1y_live_inner():
         lines.append(f"<b>TOT: T:{tot_t} W:{wp}% MaxDD:₹{mdd:,.0f} | 1L:₹{tot_net:+,.0f}</b>")
         return lines
 
-    out = summarize_year("2025") + [""] + summarize_year("2026")
+    out = summarize_year("2026")
     return "\n".join(out)
