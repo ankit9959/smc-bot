@@ -375,14 +375,14 @@ def _run_1y_live_inner():
     if not jwt:
         return "ERR: Angel login failed."
 
-    def fetch_dec26(nm):
+    def fetch_nov26(nm):
         nonlocal jwt
         tok = IDX_TOKS.get(nm)
         if not tok:
             return []
         exch = "BSE" if nm == "SENSEX" else "NSE"
-        cur = datetime(2026, 11, 15, 9, 15, tzinfo=IST)
-        end = datetime(2026, 12, 16, 15, 30, tzinfo=IST)
+        cur = datetime(2026, 10, 15, 9, 15, tzinfo=IST)
+        end = datetime(2026, 11, 30, 15, 30, tzinfo=IST)
         rows, seen = [], set()
         while cur < end:
             nxt = min(cur + timedelta(days=20), end)
@@ -444,11 +444,11 @@ def _run_1y_live_inner():
                     dirs[i] = 1 if c > fub[i] else -1
         return dirs
 
-    out = ["<b>DEC 2026: SUPERTREND (100, 2) | 5m | 2 TRADES/DAY</b>"]
+    out = ["<b>NOV 2026: SUPERTREND (100, 2) | 5m | 2 TRADES/DAY</b>"]
     for nm in ("NIFTY 50", "BANKNIFTY", "FINNIFTY", "SENSEX"):
-        rows = fetch_dec26(nm)
+        rows = fetch_nov26(nm)
         dirs = supertrend(rows, 100, 2.0)
-        day_logs = {}
+        day_logs, all_r = {}, []
         cur_d = None
         cnt = 0
         pend = None
@@ -459,14 +459,15 @@ def _run_1y_live_inner():
             day = dt.strftime("%Y-%m-%d")
             tm = dt.strftime("%H:%M")
             if day != cur_d:
-                if pos is not None and day_logs.get(cur_d) is not None:
-                    day_logs[cur_d].append(f"{pos['sig']}:1:{pos['max_r']:.1f}")
+                if pos is not None:
+                    day_logs.setdefault(cur_d, []).append(f"{pos['sig']}:1:{pos['max_r']:.1f}")
+                    all_r.append(pos["max_r"])
                 cur_d = day
                 cnt = 0
                 pend = None
                 pos = None
 
-            if day < "2026-12-01":
+            if day < "2026-11-01" or day > "2026-11-30":
                 continue
 
             if pos is not None:
@@ -480,6 +481,7 @@ def _run_1y_live_inner():
                 if hit_sl or tm >= "15:20":
                     res_s = f"{sig}:SL(1:{pos['max_r']:.1f})" if hit_sl else f"{sig}:1:{pos['max_r']:.1f}"
                     day_logs.setdefault(day, []).append(res_s)
+                    all_r.append(pos["max_r"])
                     pos = None
 
             if pos is None and pend is not None:
@@ -494,28 +496,35 @@ def _run_1y_live_inner():
                             pos["max_r"] = max(0.0, (h - pent) / rk)
                             if l <= psl:
                                 day_logs.setdefault(day, []).append(f"{psig}:SL(1:{pos['max_r']:.1f})")
+                                all_r.append(pos["max_r"])
                                 pos = None
                         else:
                             pos["max_r"] = max(0.0, (pent - l) / rk)
                             if h >= psl:
                                 day_logs.setdefault(day, []).append(f"{psig}:SL(1:{pos['max_r']:.1f})")
+                                all_r.append(pos["max_r"])
                                 pos = None
                     pend = None
 
             if pos is None and cnt < 2 and "09:20" <= tm <= "15:10":
                 if dirs[k] != dirs[k - 1]:
-                    if dirs[k] == 1:
-                        pend = ("CE", h, l)
-                    else:
-                        pend = ("PE", l, h)
+                    pend = ("CE", h, l) if dirs[k] == 1 else ("PE", l, h)
 
         if pos is not None and cur_d:
             day_logs.setdefault(cur_d, []).append(f"{pos['sig']}:1:{pos['max_r']:.1f}")
+            all_r.append(pos["max_r"])
 
         out.append(f"\n<b>{nm}</b>")
-        if not day_logs:
-            out.append("No signals in Dec 2026")
+        if not all_r:
+            out.append("No trades in Nov 2026")
         else:
             for d in sorted(day_logs.keys()):
                 out.append(f"{d[5:]}: " + " | ".join(day_logs[d]))
+            sl0 = sum(1 for r in all_r if r < 1.0)
+            mx = int(max(all_r))
+            r3 = sum(1 for r in all_r if r >= 3.0) * 3 - sl0
+            steps = " ".join(f"1:{m}({sum(1 for r in all_r if r >= m)}x)" for m in range(1, mx + 1))
+            out.append(f"<b>Total:{len(all_r)} | SL:{sl0} | 1:3Net:{r3:+d}R | Max:1:{max(all_r):.1f}</b>")
+            if steps:
+                out.append(steps)
     return "\n".join(out)
