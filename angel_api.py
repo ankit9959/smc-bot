@@ -444,7 +444,7 @@ def _run_1y_live_inner():
                     dirs[i] = 1 if c > fub[i] else -1
         return dirs
 
-    out = ["<b>2026 SUPERTREND (100,2) | 1:1 BE -> 1:3</b>"]
+    out = ["<b>2026 SUPERTREND (100,2) | 1:1 BE to 1:3</b>"]
     for nm, lot in [("NIFTY 50", 65), ("BANKNIFTY", 30), ("FINNIFTY", 65), ("SENSEX", 20)]:
         rows = fetch_26(nm)
         dirs = supertrend(rows, 100, 2.0)
