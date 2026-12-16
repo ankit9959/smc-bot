@@ -447,14 +447,14 @@ def _run_1y_live_inner():
         day_map = {}
         for i in range(105, len(rows)):
             ts = rows[i][0]
-            if isinstance(ts, str):
-                d_str = ts[:10]
-                hm = ts[11:16]
+            if isinstance(ts, (int, float)):
+                dt_o = datetime.fromtimestamp(ts, IST)
+                d_str, hm, wd = dt_o.strftime("%Y-%m-%d"), dt_o.strftime("%H:%M"), dt_o.strftime("%a")
+            elif isinstance(ts, str):
+                d_str, hm = ts[:10], ts[11:16]
                 wd = datetime.strptime(d_str, "%Y-%m-%d").strftime("%a")
             else:
-                d_str = ts.strftime("%Y-%m-%d")
-                hm = ts.strftime("%H:%M")
-                wd = ts.strftime("%a")
+                d_str, hm, wd = ts.strftime("%Y-%m-%d"), ts.strftime("%H:%M"), ts.strftime("%a")
             if d_str < "2026-01-01":
                 continue
             day_map.setdefault(d_str, []).append((i, hm, wd, float(rows[i][1]), float(rows[i][2]), float(rows[i][3]), float(rows[i][4])))
