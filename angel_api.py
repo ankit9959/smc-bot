@@ -565,7 +565,7 @@ def _run_1y_live_inner():
         ("C) 9/21 EMA (MON+THU OFF)", "EMA921"),
     ]:
         out.append(f"\n<b>{lbl}</b>")
-        for rr in (1.0, 2.0, 3.0, 5.0, 10.0, 20.0):
+        for rr in [float(x) for x in range(1, 11)]:
             tk, wr, mls, p1 = sim_rr(m, rr)
             out.append(f"1:{int(rr)} | T:{tk} | W:{wr:.0f}% | SL:{mls} | ₹{p1:+,.0f}")
     return "\n".join(out)
