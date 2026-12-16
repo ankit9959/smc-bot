@@ -375,6 +375,7 @@ def _run_1y_live_inner():
     if not jwt:
         return "ERR: Angel login failed."
 
+    last_err = 'none'
     def fetch_25(nm):
         nonlocal jwt
         tok = IDX_TOKS.get(nm)
@@ -404,10 +405,14 @@ def _run_1y_live_inner():
                                 seen.add(ts)
                                 rows.append((datetime.fromtimestamp(ts, IST), float(x[2]), float(x[3]), float(x[4])))
                         break
-                except Exception:
-                    pass
-                time.sleep(1.2)
-            time.sleep(0.35)
+                    else:
+                        last_err = str(r.get("message") or r.get("errorcode") or "empty")[:40]
+                        jn, _ = ensure_login(force=True)
+                        if jn: jwt = jn
+                except Exception as e:
+                    last_err = str(e)[:40]
+                time.sleep(1.5)
+            time.sleep(0.55)
             cur = nxt + timedelta(days=1)
         rows.sort(key=lambda z: z[0])
         return rows
@@ -466,7 +471,7 @@ def _run_1y_live_inner():
 
     all_dts = sorted(all_dts)
     if not all_dts:
-        return "ERR: No 2025 data."
+        return f"ERR: No 2026 data ({last_err})."
     wl = [("09:20", "10:30"), ("13:30", "14:30")]
 
     def sim_25(ema_pair, min_adx, off_days, rr_tgt, trail_mode):
