@@ -577,8 +577,8 @@ def _run_1y_live_inner():
         out.append(f"<b>{nm}</b>: T:{t} SL:{s} | 1:1({c1}) 1:2({c2}) 1:3({c3}) | 1:2:₹{p2:+,.0f} | 1:3:₹{p3:+,.0f}")
 
     for title, md in [
-        ("\n<b>2) WAIT 1st -> 2nd ONLY IF 1st SL (1:3)</b>", "WAIT1_SL2"),
-        ("\n<b>3) 1st TGT HIT -> SKIP 2nd, ENTER 3rd (1:3)</b>", "TGT1_SKIP2_3"),
+        ("\n<b>2) WAIT 1st to 2nd ONLY IF 1st SL (1:3)</b>", "WAIT1_SL2"),
+        ("\n<b>3) 1st TGT HIT to SKIP 2nd, ENTER 3rd (1:3)</b>", "TGT1_SKIP2_3"),
     ]:
         out.append(title)
         gt = gw = gs = 0
