@@ -375,17 +375,17 @@ def _run_1y_live_inner():
     if not jwt:
         return "ERR: Angel login failed."
 
-    def fetch_nov26(nm):
+    def fetch_26(nm):
         nonlocal jwt
         tok = IDX_TOKS.get(nm)
         if not tok:
             return []
         exch = "BSE" if nm == "SENSEX" else "NSE"
-        cur = datetime(2026, 10, 15, 9, 15, tzinfo=IST)
-        end = datetime(2026, 11, 30, 15, 30, tzinfo=IST)
+        cur = datetime(2025, 12, 1, 9, 15, tzinfo=IST)
+        end = datetime(2026, 12, 16, 15, 30, tzinfo=IST)
         rows, seen = [], set()
         while cur < end:
-            nxt = min(cur + timedelta(days=20), end)
+            nxt = min(cur + timedelta(days=28), end)
             p = {
                 "exchange": exch,
                 "symboltoken": tok,
@@ -444,44 +444,68 @@ def _run_1y_live_inner():
                     dirs[i] = 1 if c > fub[i] else -1
         return dirs
 
-    out = ["<b>NOV 2026: SUPERTREND (100, 2) | 5m | 2 TRADES/DAY</b>"]
-    for nm in ("NIFTY 50", "BANKNIFTY", "FINNIFTY", "SENSEX"):
-        rows = fetch_nov26(nm)
+    out = ["<b>2026 SUPERTREND (100,2) | 1:1 BE -> 1:3</b>"]
+    for nm, lot in [("NIFTY 50", 65), ("BANKNIFTY", 30), ("FINNIFTY", 65), ("SENSEX", 20)]:
+        rows = fetch_26(nm)
         dirs = supertrend(rows, 100, 2.0)
-        day_logs, all_r = {}, []
+        m_stats = {}
+        all_r, all_pnl = [], 0.0
         cur_d = None
         cnt = 0
         pend = None
         pos = None
+
+        def close_tr(p_d, p_obj, ex_r, bars):
+            nonlocal all_pnl
+            ym = p_d[:7]
+            pnl = (ex_r * p_obj["rk"] * 0.35 * lot) - (bars * 0.15 * lot) - 55.0
+            all_r.append(p_obj["max_r"])
+            all_pnl += pnl
+            ms = m_stats.setdefault(ym, [0, 0, 0, 0.0])
+            ms[0] += 1
+            if p_obj["max_r"] < 1.0:
+                ms[1] += 1
+            if p_obj["max_r"] >= 3.0:
+                ms[2] += 1
+            ms[3] += pnl
 
         for k in range(105, len(rows)):
             dt, h, l, c = rows[k]
             day = dt.strftime("%Y-%m-%d")
             tm = dt.strftime("%H:%M")
             if day != cur_d:
-                if pos is not None:
-                    day_logs.setdefault(cur_d, []).append(f"{pos['sig']}:1:{pos['max_r']:.1f}")
-                    all_r.append(pos["max_r"])
+                if pos is not None and cur_d >= "2026-01-01":
+                    cl_r = (rows[k - 1][3] - pos["ent"]) / pos["rk"] if pos["sig"] == "CE" else (pos["ent"] - rows[k - 1][3]) / pos["rk"]
+                    ex_r = 3.0 if pos["max_r"] >= 3.0 else (0.0 if pos["be"] else cl_r)
+                    close_tr(cur_d, pos, ex_r, max(1, k - pos["ek"]))
                 cur_d = day
                 cnt = 0
                 pend = None
                 pos = None
 
-            if day < "2026-11-01" or day > "2026-11-30":
+            if day < "2026-01-01" or day > "2026-12-16":
                 continue
 
             if pos is not None:
                 ent, sl, rk, sig = pos["ent"], pos["sl"], pos["rk"], pos["sig"]
                 if sig == "CE":
-                    pos["max_r"] = max(pos["max_r"], (h - ent) / rk)
-                    hit_sl = l <= sl
+                    hi_r, lo_r, cl_r = (h - ent) / rk, (l - ent) / rk, (c - ent) / rk
                 else:
-                    pos["max_r"] = max(pos["max_r"], (ent - l) / rk)
-                    hit_sl = h >= sl
-                if hit_sl or tm >= "15:20":
-                    res_s = f"{sig}:SL(1:{pos['max_r']:.1f})" if hit_sl else f"{sig}:1:{pos['max_r']:.1f}"
-                    day_logs.setdefault(day, []).append(res_s)
-                    all_r.append(pos["max_r"])
+                    hi_r, lo_r, cl_r = (ent - l) / rk, (ent - h) / rk, (ent - c) / rk
+                pos["max_r"] = max(pos["max_r"], hi_r)
+                sl_lvl = 0.0 if pos["be"] else -1.0
+                ex_r = None
+                if lo_r <= sl_lvl:
+                    ex_r = sl_lvl
+                elif hi_r >= 3.0:
+                    ex_r = 3.0
+                else:
+                    if hi_r >= 1.0:
+                        pos["be"] = True
+                    if tm >= "15:20":
+                        ex_r = cl_r
+                if ex_r is not None:
+                    close_tr(day, pos, ex_r, max(1, k - pos["ek"]))
                     pos = None
 
             if pos is None and pend is not None:
@@ -491,40 +515,33 @@ def _run_1y_live_inner():
                     rk = abs(pent - psl)
                     if rk > 0:
                         cnt += 1
-                        pos = {"sig": psig, "ent": pent, "sl": psl, "rk": rk, "max_r": 0.0}
-                        if psig == "CE":
-                            pos["max_r"] = max(0.0, (h - pent) / rk)
-                            if l <= psl:
-                                day_logs.setdefault(day, []).append(f"{psig}:SL(1:{pos['max_r']:.1f})")
-                                all_r.append(pos["max_r"])
-                                pos = None
-                        else:
-                            pos["max_r"] = max(0.0, (pent - l) / rk)
-                            if h >= psl:
-                                day_logs.setdefault(day, []).append(f"{psig}:SL(1:{pos['max_r']:.1f})")
-                                all_r.append(pos["max_r"])
-                                pos = None
+                        pos = {"sig": psig, "ent": pent, "sl": psl, "rk": rk, "max_r": 0.0, "be": False, "ek": k}
+                        hi_r, lo_r = ((h - pent) / rk, (l - pent) / rk) if psig == "CE" else ((pent - l) / rk, (pent - h) / rk)
+                        pos["max_r"] = max(0.0, hi_r)
+                        if lo_r <= -1.0:
+                            close_tr(day, pos, -1.0, 1)
+                            pos = None
+                        elif hi_r >= 3.0:
+                            close_tr(day, pos, 3.0, 1)
+                            pos = None
+                        elif hi_r >= 1.0:
+                            pos["be"] = True
                     pend = None
 
             if pos is None and cnt < 2 and "09:20" <= tm <= "15:10":
                 if dirs[k] != dirs[k - 1]:
                     pend = ("CE", h, l) if dirs[k] == 1 else ("PE", l, h)
 
-        if pos is not None and cur_d:
-            day_logs.setdefault(cur_d, []).append(f"{pos['sig']}:1:{pos['max_r']:.1f}")
-            all_r.append(pos["max_r"])
-
         out.append(f"\n<b>{nm}</b>")
         if not all_r:
-            out.append("No trades in Nov 2026")
+            out.append("No data")
         else:
-            for d in sorted(day_logs.keys()):
-                out.append(f"{d[5:]}: " + " | ".join(day_logs[d]))
+            for ym in sorted(m_stats.keys()):
+                t, s1, w3, mp = m_stats[ym]
+                netr = w3 * 3 - s1
+                out.append(f"{ym[5:]}: T:{t} SL:{s1} 3R:{w3} | {netr:+d}R | ₹{mp:+,.0f}")
             sl0 = sum(1 for r in all_r if r < 1.0)
-            mx = int(max(all_r))
-            r3 = sum(1 for r in all_r if r >= 3.0) * 3 - sl0
-            steps = " ".join(f"1:{m}({sum(1 for r in all_r if r >= m)}x)" for m in range(1, mx + 1))
-            out.append(f"<b>Total:{len(all_r)} | SL:{sl0} | 1:3Net:{r3:+d}R | Max:1:{max(all_r):.1f}</b>")
-            if steps:
-                out.append(steps)
+            w3t = sum(1 for r in all_r if r >= 3.0)
+            net_tot = w3t * 3 - sl0
+            out.append(f"<b>TOT: T:{len(all_r)} SL:{sl0} 3R:{w3t} ({net_tot:+d}R) | 1L:₹{all_pnl:+,.0f}</b>")
     return "\n".join(out)
