@@ -228,7 +228,7 @@ def fetch_1y_5m(idx_name):
     ak, _, _, _, px = _cfg()
     jwt, _ = ensure_login()
     if not jwt: return []
-    end = datetime(2026, 12, 16, 15, 30, tzinfo=IST)
+    end = datetime(2025, 12, 31, 15, 30, tzinfo=IST)
     all_rows, seen = [], set()
     for k in range(12, 0, -1):
         f_dt = end - timedelta(days=k * 30)
@@ -381,7 +381,7 @@ def _run_1y_live_inner():
         if not tok:
             return []
         exch = "BSE" if nm == "SENSEX" else "NSE"
-        cur = datetime(2025, 12, 1, 9, 15, tzinfo=IST)
+        cur = datetime(2024, 12, 1, 9, 15, tzinfo=IST)
         end = datetime(2026, 12, 16, 15, 30, tzinfo=IST)
         rows, seen = [], set()
         while cur < end:
@@ -476,7 +476,7 @@ def _run_1y_live_inner():
         for i in range(105, len(rows)):
             dt, h, l, c = rows[i]
             d_str = dt.strftime("%Y-%m-%d")
-            if d_str < "2026-01-01":
+            if d_str < "2025-01-01" or d_str > "2025-12-31":
                 continue
             day_map.setdefault(d_str, []).append((i, dt.strftime("%H:%M"), dt.strftime("%a"), h, l, c))
 
@@ -570,7 +570,7 @@ def _run_1y_live_inner():
         return f"{label}: T:{t} W:{wp}% SL:{slc} | ₹{net:+,.0f}"
 
     sx = [x for x in all_trades if x[0] == "SENSEX"]
-    out = ["<b>2026 SUPERTREND (100,2) | TIME &amp; DAY TEST (1:1 BE to 1:3)</b>", ""]
+    out = ["<b>2025 SUPERTREND (100,2) | TIME &amp; DAY TEST (1:1 BE to 1:3)</b>", ""]
     out.append("<b>1) TIME SLOTS (ALL 4 INDICES)</b>")
     for name, _, _ in slots:
         out.append(fmt_row(name, [x for x in all_trades if x[1] == name]))
