@@ -377,7 +377,7 @@ def _run_1y_live_inner():
 
     last_err = 'none'
     def fetch_25(nm):
-        nonlocal jwt
+        nonlocal jwt, last_err
         tok = IDX_TOKS.get(nm)
         if not tok:
             return []
@@ -407,8 +407,9 @@ def _run_1y_live_inner():
                         break
                     else:
                         last_err = str(r.get("message") or r.get("errorcode") or "empty")[:40]
-                        jn, _ = ensure_login(force=True)
-                        if jn: jwt = jn
+                        if "token" in last_err.lower() or "session" in last_err.lower():
+                            jn, _ = ensure_login(force=True)
+                            if jn: jwt = jn
                 except Exception as e:
                     last_err = str(e)[:40]
                 time.sleep(1.5)
