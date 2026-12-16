@@ -771,9 +771,9 @@ def _run_1y_live_inner():
     tests = [
         ("1) BASE LIVE (ADX 14+)", None, None),
         ("2) GAP SIDE (GapUp=CE | GapDn=PE)", None, lambda d, s: (ni_gap.get(d, 0) > 0 and s == "CE") or (ni_gap.get(d, 0) < 0 and s == "PE")),
-        ("3) SMALL GAP ONLY (<=0.4%)", lambda d: abs(ni_gap.get(d, 0)) <= 0.004, None),
+        ("3) SMALL GAP ONLY (Max 0.4%)", lambda d: abs(ni_gap.get(d, 0)) <= 0.004, None),
         ("4) US S&amp;P500 SIDE (US+=CE | US-=PE)", None, lambda d, s: us_prev.get(d) is not None and ((us_prev[d] > 0 and s == "CE") or (us_prev[d] < 0 and s == "PE"))),
-        ("5) INDIA VIX >= 13", lambda d: (vx_prev.get(d) or 0) >= 13.0, None),
+        ("5) INDIA VIX 13+", lambda d: (vx_prev.get(d) or 0) >= 13.0, None),
     ]
     for lbl, df, sf in tests:
         tk, wr, mls, p1 = run_flt(df, sf)
