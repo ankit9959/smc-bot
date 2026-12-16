@@ -444,30 +444,31 @@ def _run_1y_live_inner():
                     dirs[i] = 1 if c > fub[i] else -1
         return dirs
 
-    out = ["<b>2026 SUPERTREND (100,2) | 1:1 BE to 1:3</b>"]
+    idx_data = []
     for nm, lot in [("NIFTY 50", 65), ("BANKNIFTY", 30), ("FINNIFTY", 65), ("SENSEX", 20)]:
-        rows = fetch_26(nm)
-        dirs = supertrend(rows, 100, 2.0)
-        m_stats = {}
-        all_r, all_pnl = [], 0.0
+        r = fetch_26(nm)
+        if r:
+            idx_data.append((nm, lot, r, supertrend(r, 100, 2.0)))
+
+    def sim_st(nm, lot, rows, dirs, mode, tgt_r=3.0):
+        all_r = []
+        tot_pnl = 0.0
+        wins = sls = 0
         cur_d = None
-        cnt = 0
+        sig_cnt = real_cnt = 0
         pend = None
         pos = None
+        v_pos = None
+        v_sl_hit = False
+        t1_hit = False
 
-        def close_tr(p_d, p_obj, ex_r, bars):
-            nonlocal all_pnl
-            ym = p_d[:7]
+        def rec_real(ex_r, bars, p_obj):
+            nonlocal tot_pnl, wins, sls
             pnl = (ex_r * p_obj["rk"] * 0.35 * lot) - (bars * 0.15 * lot) - 55.0
+            tot_pnl += pnl
             all_r.append(p_obj["max_r"])
-            all_pnl += pnl
-            ms = m_stats.setdefault(ym, [0, 0, 0, 0.0])
-            ms[0] += 1
-            if p_obj["max_r"] < 1.0:
-                ms[1] += 1
-            if p_obj["max_r"] >= 3.0:
-                ms[2] += 1
-            ms[3] += pnl
+            if pnl > 0: wins += 1
+            if ex_r < 0: sls += 1
 
         for k in range(105, len(rows)):
             dt, h, l, c = rows[k]
@@ -475,73 +476,119 @@ def _run_1y_live_inner():
             tm = dt.strftime("%H:%M")
             if day != cur_d:
                 if pos is not None and cur_d >= "2026-01-01":
-                    cl_r = (rows[k - 1][3] - pos["ent"]) / pos["rk"] if pos["sig"] == "CE" else (pos["ent"] - rows[k - 1][3]) / pos["rk"]
-                    ex_r = 3.0 if pos["max_r"] >= 3.0 else (0.0 if pos["be"] else cl_r)
-                    close_tr(cur_d, pos, ex_r, max(1, k - pos["ek"]))
+                    cl_r = (rows[k-1][3] - pos["ent"])/pos["rk"] if pos["sig"]=="CE" else (pos["ent"] - rows[k-1][3])/pos["rk"]
+                    ex_r = tgt_r if pos["max_r"] >= tgt_r else (0.0 if pos["be"] else cl_r)
+                    rec_real(ex_r, max(1, k - pos["ek"]), pos)
                 cur_d = day
-                cnt = 0
-                pend = None
-                pos = None
+                sig_cnt = real_cnt = 0
+                pend = pos = v_pos = None
+                v_sl_hit = t1_hit = False
 
             if day < "2026-01-01" or day > "2026-12-16":
                 continue
 
-            if pos is not None:
-                ent, sl, rk, sig = pos["ent"], pos["sl"], pos["rk"], pos["sig"]
-                if sig == "CE":
-                    hi_r, lo_r, cl_r = (h - ent) / rk, (l - ent) / rk, (c - ent) / rk
+            if v_pos is not None:
+                ent, rk, sig = v_pos["ent"], v_pos["rk"], v_pos["sig"]
+                hi_r, lo_r = ((h - ent)/rk, (l - ent)/rk) if sig=="CE" else ((ent - l)/rk, (ent - h)/rk)
+                sl_lvl = 0.0 if v_pos["be"] else -1.0
+                if lo_r <= sl_lvl:
+                    if sl_lvl < 0: v_sl_hit = True
+                    v_pos = None
+                elif hi_r >= tgt_r:
+                    v_pos = None
                 else:
-                    hi_r, lo_r, cl_r = (ent - l) / rk, (ent - h) / rk, (ent - c) / rk
+                    if hi_r >= 1.0: v_pos["be"] = True
+                    if tm >= "15:20": v_pos = None
+
+            if pos is not None:
+                ent, rk, sig = pos["ent"], pos["rk"], pos["sig"]
+                hi_r, lo_r, cl_r = ((h-ent)/rk, (l-ent)/rk, (c-ent)/rk) if sig=="CE" else ((ent-l)/rk, (ent-h)/rk, (ent-c)/rk)
                 pos["max_r"] = max(pos["max_r"], hi_r)
                 sl_lvl = 0.0 if pos["be"] else -1.0
                 ex_r = None
-                if lo_r <= sl_lvl:
-                    ex_r = sl_lvl
-                elif hi_r >= 3.0:
-                    ex_r = 3.0
+                if lo_r <= sl_lvl: ex_r = sl_lvl
+                elif hi_r >= tgt_r:
+                    ex_r = tgt_r
+                    if pos["snum"] == 1: t1_hit = True
                 else:
-                    if hi_r >= 1.0:
-                        pos["be"] = True
-                    if tm >= "15:20":
-                        ex_r = cl_r
+                    if hi_r >= 1.0: pos["be"] = True
+                    if tm >= "15:20": ex_r = cl_r
                 if ex_r is not None:
-                    close_tr(day, pos, ex_r, max(1, k - pos["ek"]))
+                    rec_real(ex_r, max(1, k - pos["ek"]), pos)
                     pos = None
 
-            if pos is None and pend is not None:
+            if pos is None and v_pos is None and pend is not None:
                 psig, pent, psl = pend
-                triggered = (h >= pent) if psig == "CE" else (l <= pent)
-                if triggered:
+                if (h >= pent) if psig == "CE" else (l <= pent):
                     rk = abs(pent - psl)
                     if rk > 0:
-                        cnt += 1
-                        pos = {"sig": psig, "ent": pent, "sl": psl, "rk": rk, "max_r": 0.0, "be": False, "ek": k}
-                        hi_r, lo_r = ((h - pent) / rk, (l - pent) / rk) if psig == "CE" else ((pent - l) / rk, (pent - h) / rk)
-                        pos["max_r"] = max(0.0, hi_r)
-                        if lo_r <= -1.0:
-                            close_tr(day, pos, -1.0, 1)
-                            pos = None
-                        elif hi_r >= 3.0:
-                            close_tr(day, pos, 3.0, 1)
-                            pos = None
-                        elif hi_r >= 1.0:
-                            pos["be"] = True
+                        sig_cnt += 1
+                        take_real = False
+                        if mode == "BASE":
+                            take_real = (real_cnt < 2)
+                        elif mode == "WAIT1_SL2":
+                            if sig_cnt == 1:
+                                v_pos = {"sig": psig, "ent": pent, "rk": rk, "be": False}
+                                hi_r, lo_r = ((h-pent)/rk, (l-pent)/rk) if psig=="CE" else ((pent-l)/rk, (pent-h)/rk)
+                                if lo_r <= -1.0:
+                                    v_sl_hit = True; v_pos = None
+                                elif hi_r >= tgt_r:
+                                    v_pos = None
+                                elif hi_r >= 1.0:
+                                    v_pos["be"] = True
+                            elif sig_cnt == 2 and v_sl_hit and real_cnt == 0:
+                                take_real = True
+                        elif mode == "TGT1_SKIP2_3":
+                            if sig_cnt == 1:
+                                take_real = True
+                            elif sig_cnt == 2 and not t1_hit and real_cnt < 2:
+                                take_real = True
+                            elif sig_cnt == 3 and t1_hit and real_cnt < 2:
+                                take_real = True
+
+                        if take_real:
+                            real_cnt += 1
+                            pos = {"sig": psig, "ent": pent, "rk": rk, "max_r": 0.0, "be": False, "ek": k, "snum": sig_cnt}
+                            hi_r, lo_r = ((h-pent)/rk, (l-pent)/rk) if psig=="CE" else ((pent-l)/rk, (pent-h)/rk)
+                            pos["max_r"] = max(0.0, hi_r)
+                            if lo_r <= -1.0:
+                                rec_real(-1.0, 1, pos); pos = None
+                            elif hi_r >= tgt_r:
+                                if sig_cnt == 1: t1_hit = True
+                                rec_real(tgt_r, 1, pos); pos = None
+                            elif hi_r >= 1.0:
+                                pos["be"] = True
                     pend = None
 
-            if pos is None and cnt < 2 and "09:20" <= tm <= "15:10":
+            if pos is None and v_pos is None and "09:20" <= tm <= "15:10":
                 if dirs[k] != dirs[k - 1]:
                     pend = ("CE", h, l) if dirs[k] == 1 else ("PE", l, h)
 
-        out.append(f"\n<b>{nm}</b>")
-        if not all_r:
-            out.append("No data")
-        else:
-            for ym in sorted(m_stats.keys()):
-                t, s1, w3, mp = m_stats[ym]
-                netr = w3 * 3 - s1
-                out.append(f"{ym[5:]}: T:{t} SL:{s1} 3R:{w3} | {netr:+d}R | ₹{mp:+,.0f}")
-            sl0 = sum(1 for r in all_r if r < 1.0)
-            w3t = sum(1 for r in all_r if r >= 3.0)
-            net_tot = w3t * 3 - sl0
-            out.append(f"<b>TOT: T:{len(all_r)} SL:{sl0} 3R:{w3t} ({net_tot:+d}R) | 1L:₹{all_pnl:+,.0f}</b>")
+        return len(all_r), wins, sls, all_r, tot_pnl
+
+    out = ["<b>2026 SUPERTREND (100,2) | 3 TESTS</b>"]
+    out.append("\n<b>1) 1:1 / 1:2 / 1:3 COUNTS (BASE)</b>")
+    for nm, lot, r, d in idx_data:
+        t, w, s, ar, p3 = sim_st(nm, lot, r, d, "BASE", 3.0)
+        _, _, _, _, p2 = sim_st(nm, lot, r, d, "BASE", 2.0)
+        c1 = sum(1 for x in ar if x >= 1.0)
+        c2 = sum(1 for x in ar if x >= 2.0)
+        c3 = sum(1 for x in ar if x >= 3.0)
+        out.append(f"<b>{nm}</b>: T:{t} SL:{s} | 1:1({c1}) 1:2({c2}) 1:3({c3}) | 1:2:₹{p2:+,.0f} | 1:3:₹{p3:+,.0f}")
+
+    for title, md in [
+        ("\n<b>2) WAIT 1st -> 2nd ONLY IF 1st SL (1:3)</b>", "WAIT1_SL2"),
+        ("\n<b>3) 1st TGT HIT -> SKIP 2nd, ENTER 3rd (1:3)</b>", "TGT1_SKIP2_3"),
+    ]:
+        out.append(title)
+        gt = gw = gs = 0
+        gp = 0.0
+        for nm, lot, r, d in idx_data:
+            t, w, s, _, pnl = sim_st(nm, lot, r, d, md, 3.0)
+            gt += t; gw += w; gs += s; gp += pnl
+            wr = (w * 100.0 / t) if t else 0.0
+            out.append(f"{nm}: T:{t} W:{wr:.0f}% SL:{s} | ₹{pnl:+,.0f}")
+        gwr = (gw * 100.0 / gt) if gt else 0.0
+        out.append(f"<b>ALL 4 TOT: T:{gt} W:{gwr:.0f}% SL:{gs} | 1L:₹{gp:+,.0f}</b>")
+
     return "\n".join(out)
