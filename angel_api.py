@@ -381,7 +381,7 @@ def _run_1y_live_inner():
         if not tok:
             return []
         exch = "BSE" if nm == "SENSEX" else "NSE"
-        cur = datetime(2024, 12, 1, 9, 15, tzinfo=IST)
+        cur = datetime(2025, 12, 1, 9, 15, tzinfo=IST)
         end = datetime(2026, 12, 16, 15, 30, tzinfo=IST)
         rows, seen = [], set()
         while cur < end:
@@ -412,41 +412,51 @@ def _run_1y_live_inner():
         rows.sort(key=lambda z: z[0])
         return rows
 
-    def calc_st(rows, length=100, mult=2.0):
+    def calc_ema(vals, period):
+        n = len(vals)
+        out = [0.0] * n
+        if n < period:
+            return out
+        k = 2.0 / (period + 1)
+        out[period - 1] = sum(vals[:period]) / period
+        for i in range(period, n):
+            out[i] = vals[i] * k + out[i - 1] * (1.0 - k)
+        return out
+
+    def calc_adx(rows, period=14):
         n = len(rows)
-        if n < length + 5:
-            return []
-        trs = []
-        for i in range(n):
+        adx = [0.0] * n
+        if n < period * 2 + 5:
+            return adx
+        trs, pdm, ndm = [0.0] * n, [0.0] * n, [0.0] * n
+        for i in range(1, n):
             _, h, l, c = rows[i]
-            if i == 0:
-                trs.append(h - l)
-            else:
-                pc = rows[i - 1][3]
-                trs.append(max(h - l, abs(h - pc), abs(l - pc)))
-        atrs = [0.0] * n
-        atrs[length - 1] = sum(trs[:length]) / length
-        for i in range(length, n):
-            atrs[i] = (atrs[i - 1] * (length - 1) + trs[i]) / length
-        fub = [0.0] * n
-        flb = [0.0] * n
-        st_dir = [1] * n
-        for i in range(length - 1, n):
-            _, h, l, c = rows[i]
-            hl2 = (h + l) / 2.0
-            ub = hl2 + mult * atrs[i]
-            lb = hl2 - mult * atrs[i]
-            if i == length - 1:
-                fub[i], flb[i], st_dir[i] = ub, lb, 1
-            else:
-                pc = rows[i - 1][3]
-                fub[i] = ub if (ub < fub[i - 1] or pc > fub[i - 1]) else fub[i - 1]
-                flb[i] = lb if (lb > flb[i - 1] or pc < flb[i - 1]) else flb[i - 1]
-                if st_dir[i - 1] == 1:
-                    st_dir[i] = -1 if c < flb[i] else 1
-                else:
-                    st_dir[i] = 1 if c > fub[i] else -1
-        return st_dir
+            _, ph, pl, pc = rows[i - 1]
+            trs[i] = max(h - l, abs(h - pc), abs(l - pc))
+            up = h - ph
+            dn = pl - l
+            pdm[i] = up if (up > dn and up > 0) else 0.0
+            ndm[i] = dn if (dn > up and dn > 0) else 0.0
+        str14 = sum(trs[1:period + 1])
+        sp14 = sum(pdm[1:period + 1])
+        sn14 = sum(ndm[1:period + 1])
+        dx_list = []
+        for i in range(period, n):
+            if i > period:
+                str14 = str14 - (str14 / period) + trs[i]
+                sp14 = sp14 - (sp14 / period) + pdm[i]
+                sn14 = sn14 - (sn14 / period) + ndm[i]
+            pdi = 100.0 * sp14 / str14 if str14 > 0 else 0.0
+            ndi = 100.0 * sn14 / str14 if str14 > 0 else 0.0
+            dx = 100.0 * abs(pdi - ndi) / (pdi + ndi) if (pdi + ndi) > 0 else 0.0
+            dx_list.append((i, dx))
+        if len(dx_list) >= period:
+            cur_adx = sum(x[1] for x in dx_list[:period]) / period
+            adx[dx_list[period - 1][0]] = cur_adx
+            for k in range(period, len(dx_list)):
+                cur_adx = (cur_adx * (period - 1) + dx_list[k][1]) / period
+                adx[dx_list[k][0]] = cur_adx
+        return adx
 
     lots = {"NIFTY 50": 65, "BANKNIFTY": 30, "FINNIFTY": 65, "SENSEX": 20}
     slots = [
@@ -468,122 +478,112 @@ def _run_1y_live_inner():
     all_trades = []
     for nm in ["NIFTY 50", "BANKNIFTY", "FINNIFTY", "SENSEX"]:
         rows = fetch_26(nm)
-        st_dir = calc_st(rows, 100, 2.0)
-        if not st_dir:
+        if len(rows) < 220:
             continue
+        closes = [r[3] for r in rows]
+        e9 = calc_ema(closes, 9)
+        e21 = calc_ema(closes, 21)
+        e200 = calc_ema(closes, 200)
+        adx = calc_adx(rows, 14)
         lot = lots[nm]
+
         day_map = {}
-        for i in range(105, len(rows)):
+        for i in range(205, len(rows)):
             dt, h, l, c = rows[i]
             d_str = dt.strftime("%Y-%m-%d")
-            if d_str < "2025-01-01" or d_str > "2025-12-31":
+            if d_str < "2026-01-01":
                 continue
             day_map.setdefault(d_str, []).append((i, dt.strftime("%H:%M"), dt.strftime("%a"), h, l, c))
 
         for d_str in sorted(day_map.keys()):
             bars = day_map[d_str]
-            t_count = 0
-            idx_b = 0
-            while idx_b < len(bars) and t_count < 2:
+            for idx_b in range(len(bars)):
                 i, hm, wd, h, l, c = bars[idx_b]
                 if hm < "09:20" or hm >= "15:15":
-                    idx_b += 1
+                    continue
+                if adx[i] < 22.0:
                     continue
                 sig = None
-                if st_dir[i - 1] == -1 and st_dir[i] == 1:
+                if e9[i - 1] <= e21[i - 1] and e9[i] > e21[i] and c > e200[i]:
                     sig = "CE"
-                elif st_dir[i - 1] == 1 and st_dir[i] == -1:
+                elif e9[i - 1] >= e21[i - 1] and e9[i] < e21[i] and c < e200[i]:
                     sig = "PE"
                 if not sig:
-                    idx_b += 1
-                    continue
-                rk = h - l
-                if rk <= 0:
-                    idx_b += 1
-                    continue
-                entry = h if sig == "CE" else l
-                sl = l if sig == "CE" else h
-                sl_name = get_slot(hm)
-                if not sl_name:
-                    idx_b += 1
                     continue
 
-                entered = False
-                be_on = False
+                entry = c
+                if sig == "CE":
+                    sl = min(rows[k][2] for k in range(max(0, i - 4), i + 1))
+                    rk = entry - sl
+                else:
+                    sl = max(rows[k][1] for k in range(max(0, i - 4), i + 1))
+                    rk = sl - entry
+                if rk < 0.0005 * entry or rk > 0.01 * entry:
+                    continue
+                sl_name = get_slot(hm)
+                if not sl_name:
+                    continue
+
+                lock_r = -1.0
+                max_r = 0.0
                 ex_r = 0.0
                 held = 0
-                j = idx_b + 1
-                while j < len(bars):
+                for j in range(idx_b + 1, len(bars)):
                     _, jm, _, jh, jl, jc = bars[j]
-                    if not entered:
-                        if jm >= "15:15":
-                            break
-                        if (sig == "CE" and jh >= entry) or (sig == "PE" and jl <= entry):
-                            entered = True
-                            held = 1
-                            if (sig == "CE" and jl <= sl) or (sig == "PE" and jh >= sl):
-                                ex_r = -1.0
-                                break
-                        j += 1
-                        continue
                     held += 1
-                    cur_sl = entry if be_on else sl
                     if sig == "CE":
-                        if jl <= cur_sl:
-                            ex_r = 0.0 if be_on else -1.0
+                        stop_px = entry + lock_r * rk
+                        if jl <= stop_px:
+                            ex_r = lock_r
                             break
-                        if jh >= entry + 3.0 * rk:
-                            ex_r = 3.0
-                            break
-                        if not be_on and jh >= entry + 1.0 * rk:
-                            be_on = True
+                        bar_r = (jh - entry) / rk
                     else:
-                        if jh >= cur_sl:
-                            ex_r = 0.0 if be_on else -1.0
+                        stop_px = entry - lock_r * rk
+                        if jh >= stop_px:
+                            ex_r = lock_r
                             break
-                        if jl <= entry - 3.0 * rk:
-                            ex_r = 3.0
-                            break
-                        if not be_on and jl <= entry - 1.0 * rk:
-                            be_on = True
+                        bar_r = (entry - jl) / rk
+                    if bar_r > max_r:
+                        max_r = bar_r
+                        if max_r >= 2.0:
+                            lock_r = max(lock_r, float(int(max_r) - 1))
+                        elif max_r >= 1.5:
+                            lock_r = max(lock_r, 0.5)
+                        elif max_r >= 1.0:
+                            lock_r = max(lock_r, 0.0)
                     if jm >= "15:20":
                         ex_r = ((jc - entry) / rk) if sig == "CE" else ((entry - jc) / rk)
                         break
-                    j += 1
 
-                if entered:
-                    pnl = (ex_r * rk * 0.35 * lot) - (held * 0.15 * lot) - 55.0
-                    all_trades.append((nm, sl_name, wd, ex_r, pnl))
-                    t_count += 1
-                    idx_b = j + 1
-                else:
-                    idx_b += 1
+                pnl = (ex_r * rk * 0.35 * lot) - (held * 0.15 * lot) - 55.0
+                all_trades.append((nm, sl_name, wd, ex_r, pnl))
+                break
 
     def fmt_row(label, subset):
         t = len(subset)
         if t == 0:
             return f"{label}: T:0"
-        w3 = sum(1 for x in subset if x[3] >= 2.99)
+        wins = sum(1 for x in subset if x[4] > 0)
         slc = sum(1 for x in subset if x[3] <= -0.99)
         net = sum(x[4] for x in subset)
-        wp = int(round(w3 * 100 / t))
+        wp = int(round(wins * 100 / t))
         return f"{label}: T:{t} W:{wp}% SL:{slc} | ₹{net:+,.0f}"
 
-    sx = [x for x in all_trades if x[0] == "SENSEX"]
-    out = ["<b>2025 SUPERTREND (100,2) | TIME &amp; DAY TEST (1:1 BE to 1:3)</b>", ""]
-    out.append("<b>1) TIME SLOTS (ALL 4 INDICES)</b>")
+    live_days = [x for x in all_trades if x[2] in ("Tue", "Wed", "Fri")]
+    out = ["<b>2026 LIVE (9/21+200+ADX22) | TIME &amp; DAY TEST</b>", ""]
+    out.append("<b>1) TIME SLOTS (ALL DAYS, ALL 4)</b>")
     for name, _, _ in slots:
         out.append(fmt_row(name, [x for x in all_trades if x[1] == name]))
     out.append("")
-    out.append("<b>2) TIME SLOTS (SENSEX ONLY)</b>")
+    out.append("<b>2) TIME SLOTS (TUE/WED/FRI ONLY)</b>")
     for name, _, _ in slots:
-        out.append(fmt_row(name, [x for x in sx if x[1] == name]))
+        out.append(fmt_row(name, [x for x in live_days if x[1] == name]))
     out.append("")
-    out.append("<b>3) WEEKDAYS (ALL 4 INDICES)</b>")
+    out.append("<b>3) WEEKDAYS (ALL 4)</b>")
     for wd in days_order:
         out.append(fmt_row(wd, [x for x in all_trades if x[2] == wd]))
     out.append("")
-    out.append("<b>4) WEEKDAYS (SENSEX ONLY)</b>")
-    for wd in days_order:
-        out.append(fmt_row(wd, [x for x in sx if x[2] == wd]))
+    live_win = [x for x in live_days if x[1] in ("09:20-10:30", "13:30-14:30")]
+    out.append(fmt_row("LIVE NOW (TWF + 09:20/13:30)", live_win))
+    out.append(fmt_row("ALL DAY (ALL 5 DAYS)", all_trades))
     return "\n".join(out)
