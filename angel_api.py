@@ -380,8 +380,8 @@ def _run_1y_live_inner():
         if not tok:
             return []
         exch = "BSE" if nm == "SENSEX" else "NSE"
-        cur = datetime(2026, 1, 1, 9, 15, tzinfo=IST)
-        end = datetime(2026, 12, 16, 15, 30, tzinfo=IST)
+        cur = datetime(2025, 1, 1, 9, 15, tzinfo=IST)
+        end = datetime(2025, 12, 31, 15, 30, tzinfo=IST)
         rows, seen = [], set()
         while cur < end:
             nxt = min(cur + timedelta(days=28), end)
@@ -558,14 +558,13 @@ def _run_1y_live_inner():
 
     rng_s = f"{all_dts[0].strftime('%m-%d')}..{all_dts[-1].strftime('%m-%d')}"
     dc = {k: len({x[0].date() for x in data[k][1]}) if k in data else 0 for k in ("NIFTY 50", "BANKNIFTY", "FINNIFTY", "SENSEX")}
-    out = [f"<b>YEAR 2026: 4-IDX 1:1 BE -> BIG TGT ({rng_s})</b>\nNI:{dc['NIFTY 50']}d | BN:{dc['BANKNIFTY']}d | FN:{dc['FINNIFTY']}d | SX:{dc['SENSEX']}d"]
+    out = [f"<b>YEAR 2025: 4-IDX 1:1 BE -> 1:20 ({rng_s})</b>\nNI:{dc['NIFTY 50']}d | BN:{dc['BANKNIFTY']}d | FN:{dc['FINNIFTY']}d | SX:{dc['SENSEX']}d"]
     for lbl, m in [
-        ("A) 5m 3-CANDLE ORB (09:15-09:30)", "ORB3"),
         ("B) LIVE BASE (10/50 ADX14+)", "LIVE"),
         ("C) 9/21 EMA (MON+THU OFF)", "EMA921"),
     ]:
         out.append(f"\n<b>{lbl}</b>")
-        for rr in [float(x) for x in range(1, 11)]:
+        for rr in [float(x) for x in range(1, 21)]:
             tk, wr, mls, p1 = sim_rr(m, rr)
             out.append(f"1:{int(rr)} | T:{tk} | W:{wr:.0f}% | SL:{mls} | ₹{p1:+,.0f}")
     return "\n".join(out)
