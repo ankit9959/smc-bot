@@ -539,16 +539,8 @@ def _run_1y_live_inner():
         return tk, wr, max_ls, p1, comp_pnl, max_lots
 
     dc = {k: len({x[0].date() for x in data[k][1]}) if k in data else 0 for k in ("NIFTY 50", "BANKNIFTY", "FINNIFTY", "SENSEX")}
-    out = [f"<b>ONLY 2025: 1L vs COMP (₹20k Base)</b>\nNI:{dc['NIFTY 50']}d | BN:{dc['BANKNIFTY']}d | FN:{dc['FINNIFTY']}d | SX:{dc['SENSEX']}d"]
-    tests = [
-        ("1) LIVE NOW (10/50 ADX14+ Trail)", "10_50", 14.0, (), None, True),
-        ("2) LIVE (10/50 ADX14+ 1:1BE 1:4)", "10_50", 14.0, (), 4.0, False),
-        ("3) 9/21 (MON+THU OFF ADX0+ 1:4)", "9_21", 0.0, (0, 3), 4.0, False),
-        ("4) 9/21 (MON+THU OFF ADX18+ 1:4)", "9_21", 18.0, (0, 3), 4.0, False),
-        ("5) 9/21 (MON+THU OFF ADX21+ 1:4)", "9_21", 21.0, (0, 3), 4.0, False),
-        ("6) 9/21 (MON+THU OFF ADX21+ 1:3)", "9_21", 21.0, (0, 3), 3.0, False),
-    ]
-    for lbl, ep, ax, od, rr, trm in tests:
-        tk, wr, mls, p1, cp, ml = sim_25(ep, ax, od, rr, trm)
-        out.append(f"\n<b>{lbl}</b>\nT:{tk} | W:{wr:.0f}% | SL:{mls} | 1L:₹{p1:+,.0f}\nComp:₹{cp:+,.0f} (MaxLots:{ml})")
+    out = [f"<b>ONLY 2025: 9/21 MON+THU OFF ADX21+ (1:1..1:20)</b>\nNI:{dc['NIFTY 50']}d | BN:{dc['BANKNIFTY']}d | FN:{dc['FINNIFTY']}d | SX:{dc['SENSEX']}d"]
+    for rr in range(1, 21):
+        tk, wr, mls, p1, cp, ml = sim_25("9_21", 21.0, (0, 3), float(rr), False)
+        out.append(f"1:{rr} | W:{wr:.0f}% | SL:{mls} | 1L:₹{p1:+,.0f} | Cp:₹{cp:+,.0f}({ml}L)")
     return "\n".join(out)
