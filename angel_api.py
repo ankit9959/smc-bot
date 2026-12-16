@@ -398,11 +398,11 @@ def _run_1y_live_inner():
             return []
         trs = []
         for i in range(n):
-            _, o, h, l, c = rows[i]
+            o, h, l, c = float(rows[i][1]), float(rows[i][2]), float(rows[i][3]), float(rows[i][4])
             if i == 0:
                 trs.append(h - l)
             else:
-                pc = rows[i - 1][4]
+                pc = float(rows[i - 1][4])
                 trs.append(max(h - l, abs(h - pc), abs(l - pc)))
         atrs = [0.0] * n
         atrs[length - 1] = sum(trs[:length]) / length
@@ -413,14 +413,14 @@ def _run_1y_live_inner():
         flb = [0.0] * n
         st_dir = [1] * n
         for i in range(length - 1, n):
-            _, o, h, l, c = rows[i]
+            o, h, l, c = float(rows[i][1]), float(rows[i][2]), float(rows[i][3]), float(rows[i][4])
             hl2 = (h + l) / 2.0
             ub = hl2 + mult * atrs[i]
             lb = hl2 - mult * atrs[i]
             if i == length - 1:
                 fub[i], flb[i], st_dir[i] = ub, lb, 1
             else:
-                pc = rows[i - 1][4]
+                pc = float(rows[i - 1][4])
                 fub[i] = ub if (ub < fub[i - 1] or pc > fub[i - 1]) else fub[i - 1]
                 flb[i] = lb if (lb > flb[i - 1] or pc < flb[i - 1]) else flb[i - 1]
                 if st_dir[i - 1] == 1:
@@ -432,10 +432,10 @@ def _run_1y_live_inner():
     all_trades = []
     for sym, tok in IDX_TOKS.items():
         exch = "BSE" if sym == "SENSEX" else "NSE"
-        rows = fetch_1y_5m(tok, exch, s_dt, e_dt)
+        rows = fetch_1y_5m(sym)
         if not rows:
             time.sleep(1.0)
-        rows = fetch_1y_5m(tok, exch, s_dt, e_dt)
+        rows = fetch_1y_5m(sym)
         time.sleep(0.5)
         if not rows:
             continue
@@ -457,7 +457,7 @@ def _run_1y_live_inner():
                 wd = ts.strftime("%a")
             if d_str < "2026-01-01":
                 continue
-            day_map.setdefault(d_str, []).append((i, hm, wd, rows[i][1], rows[i][2], rows[i][3], rows[i][4]))
+            day_map.setdefault(d_str, []).append((i, hm, wd, float(rows[i][1]), float(rows[i][2]), float(rows[i][3]), float(rows[i][4])))
 
         for d_str in sorted(day_map.keys()):
             bars = day_map[d_str]
