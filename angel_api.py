@@ -395,15 +395,18 @@ def _run_1y_live_inner():
             for _ in range(3):
                 try:
                     r = requests.post(CANDLE_URL, headers=_hdr(ak, jwt), json=p, proxies=px, timeout=15).json()
-                    for x in (r.get("data") or []):
-                        ts = int(datetime.fromisoformat(x[0]).timestamp())
-                        if ts not in seen:
-                            seen.add(ts)
-                            rows.append((datetime.fromtimestamp(ts, IST), float(x[2]), float(x[3]), float(x[4])))
-                    break
+                    d_arr = r.get("data") or []
+                    if d_arr:
+                        for x in d_arr:
+                            ts = int(datetime.fromisoformat(x[0]).timestamp())
+                            if ts not in seen:
+                                seen.add(ts)
+                                rows.append((datetime.fromtimestamp(ts, IST), float(x[2]), float(x[3]), float(x[4])))
+                        break
                 except Exception:
-                    time.sleep(0.8)
-            time.sleep(0.35)
+                    pass
+                time.sleep(1.2)
+            time.sleep(0.8)
             cur = nxt + timedelta(days=1)
         rows.sort(key=lambda z: z[0])
         return rows
@@ -554,7 +557,9 @@ def _run_1y_live_inner():
         return tk, wr, max_ls, p1
 
     rng_s = f"{all_dts[0].strftime('%m-%d')}..{all_dts[-1].strftime('%m-%d')}"
-    out = [f"<b>YEAR 2026: 1:1 BE -> BIG TARGETS ({rng_s})</b>"]
+    ni_d = len({x[0].date() for x in data["NIFTY"][1]}) if "NIFTY" in data else 0
+    sx_d = len({x[0].date() for x in data["SENSEX"][1]}) if "SENSEX" in data else 0
+    out = [f"<b>YEAR 2026: 1:1 BE -> BIG TGT ({rng_s})</b>\nNI:{ni_d}d | SX:{sx_d}d"]
     for lbl, m in [
         ("A) 5m 3-CANDLE ORB (09:15-09:30)", "ORB3"),
         ("B) LIVE BASE (10/50 ADX14+)", "LIVE"),
