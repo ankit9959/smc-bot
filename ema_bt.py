@@ -208,59 +208,82 @@ def _eval_pair(ef, es, cand_idx, L_ex, L_r, L_p, S_ex, S_r, S_p):
                 tot += S_p[i]
     return tot, rr, tr
 
-def run_batch(year=2026, f_start=1, page=0):
-    f_start = max(1, min(200, int(f_start)))
+def _scan_one_batch(year, f_start, loaded):
     f_end = min(200, f_start + BATCH_SIZE - 1)
-    if year in _CACHE:
-        loaded, audit = _CACHE[year]
-    else:
-        loaded, audit = _fetch_year(year)
-
     fasts = list(range(f_start, f_end + 1))
-    # Pre-compute only the 5 fast EMAs per index (low RAM!)
     fast_emas = {}
     for nm, _, _, _ in MARKETS:
         cs = loaded[nm][0]
         fast_emas[nm] = {f: _ema(cs, f) for f in fasts}
-
     winners = []
     tested = 0
-    # Compute slow EMA 1..200 one at a time across both markets
-    for s in range(1, 201):
-        es_map = {nm: _ema(loaded[nm][0], s) for nm, _, _, _ in MARKETS}
+    for s_p in range(1, 201):
+        es_map = {nm: _ema(loaded[nm][0], s_p) for nm, _, _, _ in MARKETS}
         for f in fasts:
             tested += 1
-            if f == s:
+            if f == s_p:
                 continue
-            tot_all = 0.0
-            rr_all = 0.0
-            tr_all = 0
+            tot_all = 0.0; rr_all = 0.0; tr_all = 0
             for nm, _, _, _ in MARKETS:
                 _, cand_idx, L_ex, L_r, L_p, S_ex, S_r, S_p = loaded[nm]
                 t, r, c = _eval_pair(fast_emas[nm][f], es_map[nm], cand_idx, L_ex, L_r, L_p, S_ex, S_r, S_p)
                 tot_all += t; rr_all += r; tr_all += c
             if tot_all >= MIN_PROFIT and tr_all > 0:
-                winners.append((tot_all, rr_all, tr_all, f, s))
-
+                winners.append((tot_all, rr_all, tr_all, f, s_p))
     winners.sort(key=lambda x: x[0], reverse=True)
+    return f_end, tested, winners
+
+def run_batch(year=2026, f_start=1, page=0):
+    f_start = max(1, min(200, int(f_start)))
+    if year in _CACHE:
+        loaded, audit = _CACHE[year]
+    else:
+        loaded, audit = _fetch_year(year)
+
+    # Auto-skip batches with 0 setups >= ₹10,000 (up to 10 batches per click)
+    orig_start = f_start
+    skipped_batches = 0
+    total_tested = 0
+    winners = []
+    f_end = f_start
+    cur_start = f_start
+    while cur_start <= 200 and skipped_batches < 10:
+        f_end, tested, winners = _scan_one_batch(year, cur_start, loaded)
+        total_tested += tested
+        if winners or page > 0:
+            f_start = cur_start
+            break
+        skipped_batches += 1
+        cur_start = f_end + 1
+        if cur_start > 200:
+            f_start = 200
+            break
+    else:
+        f_start = max(orig_start, f_end - BATCH_SIZE + 1)
+
     total_w = len(winners)
     total_pg = max(1, (total_w + PAGE_SIZE - 1) // PAGE_SIZE)
     page = max(0, min(total_pg - 1, int(page)))
     chunk = winners[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
 
+    skip_note = f" | Skipped Empty: {skipped_batches} batch" if skipped_batches else ""
     lines = [
         f"<b>{year} 3m ONLY-EMA | FAST {f_start}-{f_end} x SLOW 1-200</b>",
-        f"<b>Win: 09:20-10:30, 13:30-14:30 | 1R Step-Trail | Tested: {tested}</b>",
+        f"<b>Win: 09:20-10:30, 13:30-14:30 | 1R Step-Trail</b>",
+        f"<b>Scanned: {orig_start}-{f_end} ({total_tested} pairs){skip_note}</b>",
         f"<b>₹10k+ Found: {total_w} | Page: {page + 1}/{total_pg}</b>",
         "",
     ]
     lines += audit
     lines.append("")
     if not chunk:
-        lines.append("No setups with ₹+10,000+ in this batch.")
+        if f_end >= 200:
+            lines.append("DONE! Reached Fast 200 — no more ₹+10,000+ setups found.")
+        else:
+            lines.append(f"0 setups ≥ ₹10,000 in Fast {orig_start}-{f_end}. Tap Next to auto-scan further!")
     else:
-        for i, (tot, rr, tr, f, s) in enumerate(chunk, page * PAGE_SIZE + 1):
-            lines.append(f"{i}. EMA {f}/{s} | T:{tr} | {rr:+.1f}R | ₹{tot:+,.0f}")
+        for i_w, (tot, rr, tr, f, s_p) in enumerate(chunk, page * PAGE_SIZE + 1):
+            lines.append(f"{i_w}. EMA {f}/{s_p} | T:{tr} | {rr:+.1f}R | ₹{tot:+,.0f}")
 
     btns = []
     nav = []
@@ -278,19 +301,20 @@ def run_batch(year=2026, f_start=1, page=0):
     if f_end < 200:
         nf = f_end + 1
         ne = min(200, nf + BATCH_SIZE - 1)
-        batch_row.append({"text": f"➡️ Next ({nf}-{ne})", "callback_data": f"eb:{year}:{nf}:0"})
+        lbl = f"➡️ Next ₹10k+ ({nf}+)" if not chunk else f"➡️ Next ({nf}-{ne})"
+        batch_row.append({"text": lbl, "callback_data": f"eb:{year}:{nf}:0"})
     if batch_row:
         btns.append(batch_row)
 
     btns.append([
-        {"text": ("✅2026" if year == 2026 else "2026"), "callback_data": f"eb:2026:{f_start}:0"},
-        {"text": ("✅2025" if year == 2025 else "2025"), "callback_data": f"eb:2025:{f_start}:0"},
-        {"text": ("✅2024" if year == 2024 else "2024"), "callback_data": f"eb:2024:{f_start}:0"},
-        {"text": ("✅2023" if year == 2023 else "2023"), "callback_data": f"eb:2023:{f_start}:0"},
+        {"text": ("✅2026" if year == 2026 else "2026"), "callback_data": "eb:2026:1:0"},
+        {"text": ("✅2025" if year == 2025 else "2025"), "callback_data": "eb:2025:1:0"},
+        {"text": ("✅2024" if year == 2024 else "2024"), "callback_data": "eb:2024:1:0"},
+        {"text": ("✅2023" if year == 2023 else "2023"), "callback_data": "eb:2023:1:0"},
     ])
     btns.append([
-        {"text": ("✅2022" if year == 2022 else "2022"), "callback_data": f"eb:2022:{f_start}:0"},
-        {"text": ("✅2021" if year == 2021 else "2021"), "callback_data": f"eb:2021:{f_start}:0"},
-        {"text": ("✅2020" if year == 2020 else "2020"), "callback_data": f"eb:2020:{f_start}:0"},
+        {"text": ("✅2022" if year == 2022 else "2022"), "callback_data": "eb:2022:1:0"},
+        {"text": ("✅2021" if year == 2021 else "2021"), "callback_data": "eb:2021:1:0"},
+        {"text": ("✅2020" if year == 2020 else "2020"), "callback_data": "eb:2020:1:0"},
     ])
     return "\n".join(lines), btns
