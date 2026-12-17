@@ -489,12 +489,12 @@ def _run_1y_live_inner():
             if d_str != cur_d:
                 if cur_list:
                     day_bars.append(cur_list)
-                _audit.append(f"IDX{len(_audit)+1}: {len(day_bars)}d | {sum(len(x) for x in day_bars)} bars | {str(rows[0][0])[:10]}..{str(rows[-1][0])[:10]}")
                 cur_d = d_str
                 cur_list = []
             cur_list.append((i, dt.strftime("%H:%M"), h, l, c))
         if cur_list:
             day_bars.append(cur_list)
+        _audit.append(f"{nm}: {len(day_bars)}d | {sum(len(x) for x in day_bars)} bars | {str(rows[0][0])[:10]}..{str(rows[-1][0])[:10]}")
         lot = lots[nm]
         ce3, pe3, ce4, pe4 = [None] * n, [None] * n, [None] * n, [None] * n
         rce3, rpe3, rce4, rpe4 = [0.0] * n, [0.0] * n, [0.0] * n, [0.0] * n
