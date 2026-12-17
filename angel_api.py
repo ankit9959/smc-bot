@@ -396,7 +396,7 @@ def _run_1y_live_inner():
             return []
         exch = "BSE" if nm == "SENSEX" else "NSE"
         cur = datetime(2025, 12, 15, 9, 15, tzinfo=IST)
-        end = datetime(2025, 12, 31, 15, 30, tzinfo=IST)
+        end = datetime(2026, 12, 16, 15, 30, tzinfo=IST)
         rows, seen = [], set()
         while cur < end:
             nxt = min(cur + timedelta(days=20), end)
