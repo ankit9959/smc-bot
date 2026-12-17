@@ -463,19 +463,17 @@ def _run_1y_live_inner():
         rows = fetch_26(nm)
         if len(rows) >= 220:
             closes = [r[3] for r in rows]
-            raw_data[nm] = (rows, calc_ema(closes, 9), calc_ema(closes, 21), calc_ema(closes, 200), calc_adx(rows, 14))
+            raw_data[nm] = (rows, calc_ema(closes, 10), calc_ema(closes, 50), calc_adx(rows, 14))
 
-    def collect_trades(tgt_rr):
+    def collect_trades(adx_min, tgt_rr):
         tr = []
-        for nm, (rows, e9, e21, e200, adx) in raw_data.items():
+        for nm, (rows, e10, e50, adx) in raw_data.items():
             lot = lots[nm]
             day_map = {}
-            for i in range(205, len(rows)):
+            for i in range(60, len(rows)):
                 dt, h, l, c = rows[i]
                 d_str = dt.strftime("%Y-%m-%d")
                 if d_str < "2026-01-01":
-                    continue
-                if dt.strftime("%a") in ("Mon", "Thu"):
                     continue
                 day_map.setdefault(d_str, []).append((i, dt.strftime("%H:%M"), h, l, c))
 
@@ -485,12 +483,12 @@ def _run_1y_live_inner():
                     i, hm, h, l, c = bars[idx_b]
                     if hm < "09:20" or hm >= "15:15":
                         continue
-                    if adx[i] < 22.0:
+                    if adx[i] < adx_min:
                         continue
                     sig = None
-                    if e9[i - 1] <= e21[i - 1] and e9[i] > e21[i] and c > e200[i]:
+                    if e10[i - 1] <= e50[i - 1] and e10[i] > e50[i]:
                         sig = "CE"
-                    elif e9[i - 1] >= e21[i - 1] and e9[i] < e21[i] and c < e200[i]:
+                    elif e10[i - 1] >= e50[i - 1] and e10[i] < e50[i]:
                         sig = "PE"
                     if not sig:
                         continue
@@ -553,27 +551,21 @@ def _run_1y_live_inner():
                 mdd = pk - bal
         return bal, bal - start_cap, mdd, max_l
 
-    out = [
-        "<b>2026 | NIFTY 50 + SENSEX ONLY (ADX 22+)</b>",
-        "<b>9/21 EMA (Mon+Thu Off) + 200 EMA | 1:1 BE</b>",
-        "",
-    ]
-    for rr in [3.0, 4.0, 5.0]:
-        tr = collect_trades(rr)
-        ni = [x for x in tr if x[2] == "NIFTY 50"]
-        sx = [x for x in tr if x[2] == "SENSEX"]
-        ni_w = sum(1 for x in ni if x[3] >= rr - 0.01)
-        sx_w = sum(1 for x in sx if x[3] >= rr - 0.01)
-        ni_sl = sum(1 for x in ni if x[3] <= -0.99)
-        sx_sl = sum(1 for x in sx if x[3] <= -0.99)
-        ni_n = sum(x[4] for x in ni)
-        sx_n = sum(x[4] for x in sx)
-        tot_n = ni_n + sx_n
-        end_b, cnet, mdd, ml = run_comp(tr)
-        out.append(f"<b>--- 1:{int(rr)} ---</b>")
-        out.append(f"NIFTY 50: T:{len(ni)} W:{ni_w} SL:{ni_sl} | ₹{ni_n:+,.0f}")
-        out.append(f"SENSEX: T:{len(sx)} W:{sx_w} SL:{sx_sl} | ₹{sx_n:+,.0f}")
-        out.append(f"BOTH 1L: T:{len(tr)} | ₹{tot_n:+,.0f}")
-        out.append(f"COMP (₹20k): ₹{cnet:+,.0f} | End:₹{end_b:,.0f} ({ml}L) | DD:₹{mdd:,.0f}")
+    out = ["<b>2026 | 10/50 EMA | NIFTY 50 + SENSEX ONLY (1:1 BE)</b>", ""]
+    for adx_min in [14.0, 21.0]:
+        out.append(f"<b>=== ADX {int(adx_min)}+ ===</b>")
+        for rr in [3.0, 4.0, 5.0]:
+            tr = collect_trades(adx_min, rr)
+            ni = [x for x in tr if x[2] == "NIFTY 50"]
+            sx = [x for x in tr if x[2] == "SENSEX"]
+            ni_w = sum(1 for x in ni if x[3] >= rr - 0.01)
+            sx_w = sum(1 for x in sx if x[3] >= rr - 0.01)
+            ni_sl = sum(1 for x in ni if x[3] <= -0.99)
+            sx_sl = sum(1 for x in sx if x[3] <= -0.99)
+            ni_n = sum(x[4] for x in ni)
+            sx_n = sum(x[4] for x in sx)
+            end_b, cnet, mdd, ml = run_comp(tr)
+            out.append(f"1:{int(rr)} | NI:{len(ni)}T W:{ni_w} SL:{ni_sl} ₹{ni_n:+,.0f} | SX:{len(sx)}T W:{sx_w} SL:{sx_sl} ₹{sx_n:+,.0f}")
+            out.append(f"TOT 1L: ₹{ni_n+sx_n:+,.0f} | COMP(₹20k): ₹{cnet:+,.0f} ({ml}L, DD:₹{mdd:,.0f})")
         out.append("")
     return "\n".join(out)
