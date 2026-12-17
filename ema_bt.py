@@ -304,7 +304,7 @@ def run_batch(year=2026, f_start=1, page=0, prog=None):
     skip_note = f" | Skipped Empty: {skipped_batches}" if skipped_batches else ""
     lines = [
         f"<b>{year} 3m ONLY-EMA | FAST {f_start}-{f_end} x SLOW 1-200</b>",
-        f"<b>Win: 09:20-10:30, 13:30-14:30 | SL(<₹1k | 0.05-0.16%) | 1.5R+Step</b>",
+        f"<b>Win: 09:20-10:30, 13:30-14:30 | SL(Under ₹1k | 0.05-0.16%) | 1.5R+Step</b>",
         f"<b>Scanned: {orig_start}-{f_end} ({total_tested} pairs){skip_note}</b>",
         f"<b>₹10k+: {s_idx + 1 if chunk else 0}-{e_idx} of {total_w}</b>",
         "",

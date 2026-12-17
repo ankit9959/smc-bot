@@ -39,7 +39,9 @@ def send_india_inline(msg, buttons):
     if not tok or not cid:
         return
     try:
-        requests.post(f"https://api.telegram.org/bot{tok}/sendMessage", json={"chat_id": cid, "text": msg, "parse_mode": "HTML", "reply_markup": {"inline_keyboard": buttons}}, timeout=15)
+        rr = requests.post(f"https://api.telegram.org/bot{tok}/sendMessage", json={"chat_id": cid, "text": msg, "parse_mode": "HTML", "reply_markup": {"inline_keyboard": buttons}}, timeout=15).json()
+        if not rr.get("ok"):
+            print("TG inline reject:", rr)
     except Exception as e:
         print("India inline err:", e)
 
