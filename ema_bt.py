@@ -23,6 +23,11 @@ def _proxies_dict(px):
         return {"http": px.strip(), "https": px.strip()}
     return None
 
+def _bar(pct):
+    pct = max(0, min(100, int(pct)))
+    fill = pct // 10
+    return ("█" * fill) + ("░" * (10 - fill)) + f" {pct}%"
+
 def _fetch_year(year, prog=None):
     import os
     start_dt = datetime(year - 1, 12, 15, 9, 15, tzinfo=IST)
@@ -52,8 +57,15 @@ def _fetch_year(year, prog=None):
         raw_map = {}
         last_err = ""
         cur = start_dt
+        est_chunks = max(1, (end_dt - start_dt).days // 20 + 1)
+        c_done = 0
         while cur < end_dt:
             nxt = min(cur + timedelta(days=20), end_dt)
+            c_done += 1
+            if prog:
+                m_base = 0 if nm == 'NIFTY 50' else 50
+                pct = m_base + int(50 * min(c_done, est_chunks) / est_chunks)
+                prog(f"⏳ Loading {year} 3m: {nm}\n{_bar(pct)} ({c_done}/{est_chunks})")
             body = {
                 "exchange": exch,
                 "symboltoken": tok,
@@ -226,7 +238,7 @@ def _eval_pair(ef, es, cand_idx, L_ex, L_r, L_p, S_ex, S_r, S_p):
                 tot += S_p[i]
     return tot, rr, tr
 
-def _scan_one_batch(year, f_start, loaded):
+def _scan_one_batch(year, f_start, loaded, prog=None):
     f_end = min(200, f_start + BATCH_SIZE - 1)
     fasts = list(range(f_start, f_end + 1))
     fast_emas = {}
@@ -236,6 +248,8 @@ def _scan_one_batch(year, f_start, loaded):
     winners = []
     tested = 0
     for s_p in range(1, 201):
+        if prog and (s_p == 1 or s_p % 20 == 0 or s_p == 200):
+            prog(f"⚙️ Scanning {year} Fast {f_start}-{f_end}\n{_bar(s_p * 100 // 200)} (Slow {s_p}/200)")
         es_map = {nm: _ema(loaded[nm][0], s_p) for nm, _, _, _ in MARKETS}
         for f in fasts:
             tested += 1
@@ -267,7 +281,7 @@ def run_batch(year=2026, f_start=1, page=0, prog=None):
     cur_start = f_start
     while cur_start <= 200 and skipped_batches < 10:
         if prog: prog(f"⚙️ Scanning {year} Fast {cur_start}-{min(200, cur_start+BATCH_SIZE-1)} x 1-200...")
-        f_end, tested, winners = _scan_one_batch(year, cur_start, loaded)
+        f_end, tested, winners = _scan_one_batch(year, cur_start, loaded, prog=prog)
         total_tested += tested
         if winners or page > 0:
             f_start = cur_start
