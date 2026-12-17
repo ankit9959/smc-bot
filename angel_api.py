@@ -381,8 +381,8 @@ def _run_1y_live_inner():
         if not tok:
             return []
         exch = "BSE" if nm == "SENSEX" else "NSE"
-        cur = datetime(2025, 12, 1, 9, 15, tzinfo=IST)
-        end = datetime(2026, 12, 16, 15, 30, tzinfo=IST)
+        cur = datetime(2024, 12, 1, 9, 15, tzinfo=IST)
+        end = datetime(2025, 12, 31, 15, 30, tzinfo=IST)
         rows, seen = [], set()
         while cur < end:
             nxt = min(cur + timedelta(days=28), end)
@@ -473,7 +473,7 @@ def _run_1y_live_inner():
             for i in range(60, len(rows)):
                 dt, h, l, c = rows[i]
                 d_str = dt.strftime("%Y-%m-%d")
-                if d_str < "2026-01-01":
+                if d_str < "2025-01-01" or d_str > "2025-12-31":
                     continue
                 day_map.setdefault(d_str, []).append((i, dt.strftime("%H:%M"), h, l, c))
 
@@ -551,7 +551,7 @@ def _run_1y_live_inner():
                 mdd = pk - bal
         return bal, bal - start_cap, mdd, max_l
 
-    out = ["<b>2026 | 10/50 EMA | NIFTY 50 + SENSEX ONLY (1:1 BE)</b>", ""]
+    out = ["<b>2025 | 10/50 EMA | NIFTY 50 + SENSEX ONLY (1:1 BE)</b>", ""]
     for adx_min in [14.0, 21.0]:
         out.append(f"<b>=== ADX {int(adx_min)}+ ===</b>")
         for rr in [3.0, 4.0, 5.0]:
