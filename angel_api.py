@@ -375,17 +375,22 @@ def _run_1y_live_inner():
     if not jwt:
         return "ERR: Angel login failed."
 
-    def fetch_15m(nm):
+    PART = 1  # 1..10 (Fast 1-2, 3-4, ... 19-20)
+    fasts = [PART * 2 - 1, PART * 2]
+    slows = list(range(2, 51))
+    adx_list = list(range(1, 71))  # EXACT 1 by 1, zero gap
+
+    def fetch_15m_26(nm):
         nonlocal jwt
         tok = IDX_TOKS.get(nm)
         if not tok:
             return []
         exch = "BSE" if nm == "SENSEX" else "NSE"
-        cur = datetime(2025, 11, 15, 9, 15, tzinfo=IST)
+        cur = datetime(2025, 11, 20, 9, 15, tzinfo=IST)
         end = datetime(2026, 12, 16, 15, 30, tzinfo=IST)
         rows, seen = [], set()
         while cur < end:
-            nxt = min(cur + timedelta(days=45), end)
+            nxt = min(cur + timedelta(days=60), end)
             p = {
                 "exchange": exch,
                 "symboltoken": tok,
@@ -407,13 +412,15 @@ def _run_1y_live_inner():
                 except Exception:
                     pass
                 time.sleep(1.0)
-            time.sleep(0.35)
+            time.sleep(0.3)
             cur = nxt + timedelta(days=1)
         rows.sort(key=lambda z: z[0])
         return rows
 
     def calc_ema(vals, period):
         n = len(vals)
+        if period == 1:
+            return list(vals)
         out = [0.0] * n
         if n < period:
             return out
@@ -458,104 +465,129 @@ def _run_1y_live_inner():
         return adx
 
     lots = {"NIFTY 50": 65, "SENSEX": 20}
-    raw_data = {}
+    all_ps = sorted(set(fasts + slows))
+    data = {}
     for nm in ["NIFTY 50", "SENSEX"]:
-        rows = fetch_15m(nm)
-        if len(rows) >= 220:
-            closes = [r[3] for r in rows]
-            raw_data[nm] = (rows, calc_ema(closes, 10), calc_ema(closes, 50), calc_ema(closes, 200), calc_adx(rows, 14))
+        rows = fetch_15m_26(nm)
+        if len(rows) < 120:
+            continue
+        closes = [r[3] for r in rows]
+        emas = {p: calc_ema(closes, p) for p in all_ps}
+        adx = calc_adx(rows, 14)
+        n = len(rows)
+        day_bars = []
+        cur_d, cur_list = None, []
+        for i in range(60, n):
+            dt, h, l, c = rows[i]
+            d_str = dt.strftime("%Y-%m-%d")
+            if d_str < "2026-01-01":
+                continue
+            hm = dt.strftime("%H:%M")
+            if d_str != cur_d:
+                if cur_list:
+                    day_bars.append(cur_list)
+                cur_d = d_str
+                cur_list = []
+            cur_list.append((i, hm, h, l, c))
+        if cur_list:
+            day_bars.append(cur_list)
+        lot = lots[nm]
+        ce3, pe3, ce4, pe4 = [None] * n, [None] * n, [None] * n, [None] * n
 
-    def run_sim(use_e200):
-        tr = []
-        for nm, (rows, e10, e50, e200, adx) in raw_data.items():
-            lot = lots[nm]
-            day_map = {}
-            for i in range(205, len(rows)):
-                dt, h, l, c = rows[i]
-                d_str = dt.strftime("%Y-%m-%d")
-                if d_str < "2026-01-01":
-                    continue
-                day_map.setdefault(d_str, []).append((i, dt.strftime("%H:%M"), h, l, c))
-
-            for d_str in sorted(day_map.keys()):
-                bars = day_map[d_str]
-                for idx_b in range(len(bars)):
-                    i, hm, h, l, c = bars[idx_b]
-                    if hm < "09:15" or hm >= "15:00":
-                        continue
-                    if adx[i] < 14.0:
-                        continue
-                    sig = None
-                    if e10[i - 1] <= e50[i - 1] and e10[i] > e50[i]:
-                        if (not use_e200) or (c > e200[i]):
-                            sig = "CE"
-                    elif e10[i - 1] >= e50[i - 1] and e10[i] < e50[i]:
-                        if (not use_e200) or (c < e200[i]):
-                            sig = "PE"
-                    if not sig:
-                        continue
-                    entry = c
-                    if sig == "CE":
-                        sl = min(rows[k][2] for k in range(max(0, i - 4), i + 1))
-                        rk = entry - sl
-                    else:
-                        sl = max(rows[k][1] for k in range(max(0, i - 4), i + 1))
-                        rk = sl - entry
-                    if rk < 0.0005 * entry or rk > 0.015 * entry:
-                        continue
-                    lock_r = -1.0
-                    max_r = 0.0
-                    ex_r = 0.0
-                    held = 0
-                    for j in range(idx_b + 1, len(bars)):
-                        _, jm, jh, jl, jc = bars[j]
-                        held += 1
-                        if sig == "CE":
-                            stop_px = entry + lock_r * rk
-                            if jl <= stop_px:
-                                ex_r = lock_r
-                                break
-                            bar_r = (jh - entry) / rk
-                        else:
-                            stop_px = entry - lock_r * rk
-                            if jh >= stop_px:
-                                ex_r = lock_r
-                                break
-                            bar_r = (entry - jl) / rk
-                        if bar_r > max_r:
-                            max_r = bar_r
-                            if max_r >= 2.0:
-                                lock_r = max(lock_r, float(int(max_r) - 1))
-                            elif max_r >= 1.5:
-                                lock_r = max(lock_r, 0.5)
-                            elif max_r >= 1.0:
-                                lock_r = max(lock_r, 0.0)
-                        if jm >= "15:15":
-                            ex_r = ((jc - entry) / rk) if sig == "CE" else ((entry - jc) / rk)
-                            break
-                    # 15m bar = 3 x 5m bars for theta
-                    pnl_1l = (ex_r * rk * 0.35 * lot) - (held * 0.45 * lot) - 55.0
-                    tr.append((d_str, nm, ex_r, pnl_1l))
+        def sim(bars, idx_b, sig, rr):
+            i, hm, h, l, c = bars[idx_b]
+            if hm < "09:15" or hm >= "15:00":
+                return None
+            entry = c
+            if sig == "CE":
+                sl = min(rows[k][2] for k in range(max(0, i - 4), i + 1))
+                rk = entry - sl
+            else:
+                sl = max(rows[k][1] for k in range(max(0, i - 4), i + 1))
+                rk = sl - entry
+            if rk < 0.0005 * entry or rk > 0.015 * entry:
+                return None
+            be = False
+            ex_r = 0.0
+            held = 0
+            for j in range(idx_b + 1, len(bars)):
+                _, jm, jh, jl, jc = bars[j]
+                held += 1
+                cur_sl = entry if be else sl
+                if sig == "CE":
+                    if jl <= cur_sl:
+                        ex_r = 0.0 if be else -1.0
+                        break
+                    if jh >= entry + rr * rk:
+                        ex_r = rr
+                        break
+                    if not be and jh >= entry + rk:
+                        be = True
+                else:
+                    if jh >= cur_sl:
+                        ex_r = 0.0 if be else -1.0
+                        break
+                    if jl <= entry - rr * rk:
+                        ex_r = rr
+                        break
+                    if not be and jl <= entry - rk:
+                        be = True
+                if jm >= "15:15":
+                    ex_r = ((jc - entry) / rk) if sig == "CE" else ((entry - jc) / rk)
                     break
-        return tr
+            return (ex_r * rk * 0.35 * lot) - (held * 0.45 * lot) - 55.0
 
-    out = ["<b>2026 | 15m | 10/50 EMA + ADX 14+ (TRAIL SL)</b>", "<b>NIFTY 50 + SENSEX ONLY</b>", ""]
-    for label, flag in [("WITHOUT 200 EMA", False), ("WITH 200 EMA", True)]:
-        tr = run_sim(flag)
-        ni = [x for x in tr if x[1] == "NIFTY 50"]
-        sx = [x for x in tr if x[1] == "SENSEX"]
-        ni_w = sum(1 for x in ni if x[3] > 0)
-        sx_w = sum(1 for x in sx if x[3] > 0)
-        ni_sl = sum(1 for x in ni if x[2] <= -0.99)
-        sx_sl = sum(1 for x in sx if x[2] <= -0.99)
-        ni_n = sum(x[3] for x in ni)
-        sx_n = sum(x[3] for x in sx)
-        tot = ni_n + sx_n
-        tot_t = len(tr)
-        wp = int(round((ni_w + sx_w) * 100 / tot_t)) if tot_t else 0
-        out.append(f"<b>=== {label} ===</b>")
-        out.append(f"NIFTY 50: T:{len(ni)} W:{ni_w} SL:{ni_sl} | ₹{ni_n:+,.0f}")
-        out.append(f"SENSEX: T:{len(sx)} W:{sx_w} SL:{sx_sl} | ₹{sx_n:+,.0f}")
-        out.append(f"<b>TOT 1L: T:{tot_t} W:{wp}% | ₹{tot:+,.0f}</b>")
-        out.append("")
+        for bars in day_bars:
+            for idx_b in range(len(bars)):
+                i = bars[idx_b][0]
+                ce3[i] = sim(bars, idx_b, "CE", 3.0)
+                pe3[i] = sim(bars, idx_b, "PE", 3.0)
+                ce4[i] = sim(bars, idx_b, "CE", 4.0)
+                pe4[i] = sim(bars, idx_b, "PE", 4.0)
+        data[nm] = (emas, adx, day_bars, ce3, pe3, ce4, pe4)
+
+    res = []
+    for f in fasts:
+        for slw in slows:
+            if f >= slw:
+                continue
+            # Collect candidate crossovers per day ONCE for all ADX 1..70
+            day_cands = []
+            for nm, (emas, adx, day_bars, ce3, pe3, ce4, pe4) in data.items():
+                ef, es = emas[f], emas[slw]
+                for bars in day_bars:
+                    cs = []
+                    for idx_b in range(len(bars)):
+                        i = bars[idx_b][0]
+                        if ef[i - 1] <= es[i - 1] and ef[i] > es[i]:
+                            p3, p4 = ce3[i], ce4[i]
+                            if p3 is not None:
+                                cs.append((adx[i], p3, p4))
+                        elif ef[i - 1] >= es[i - 1] and ef[i] < es[i]:
+                            p3, p4 = pe3[i], pe4[i]
+                            if p3 is not None:
+                                cs.append((adx[i], p3, p4))
+                    if cs:
+                        day_cands.append(cs)
+
+            t3 = [0] * 71
+            s3 = [0.0] * 71
+            s4 = [0.0] * 71
+            for cs in day_cands:
+                for amin in adx_list:
+                    for ax, p3, p4 in cs:
+                        if ax >= amin:
+                            t3[amin] += 1
+                            s3[amin] += p3
+                            s4[amin] += p4
+                            break
+            for amin in adx_list:
+                if t3[amin] >= 30:
+                    res.append((s3[amin], f, slw, amin, 3, t3[amin]))
+                    res.append((s4[amin], f, slw, amin, 4, t3[amin]))
+
+    res.sort(key=lambda z: z[0], reverse=True)
+    out = [f"<b>2026 15m | PART {PART}/10 (FAST {fasts[0]}-{fasts[1]}, SLOW 2-50, ADX 1-70)</b>", "<b>NIFTY 50 + SENSEX | 1:1 BE | Min 30T</b>", ""]
+    for idx, (tot, f, slw, amin, rr, trc) in enumerate(res[:20], 1):
+        out.append(f"{idx}. EMA {f}/{slw} ADX{amin}+ 1:{rr} | T:{trc} | ₹{tot:+,.0f}")
     return "\n".join(out)
