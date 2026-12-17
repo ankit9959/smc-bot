@@ -44,9 +44,44 @@ def send_india_inline(msg, buttons):
         print("India inline err:", e)
 
 def _run_eb_btn(yr, f_start, pg):
+    tok = os.environ.get("INDIA_TELEGRAM_TOKEN", "").strip() or ""
+    cid = os.environ.get("TELEGRAM_CHAT_ID", "").strip() or getattr(smc_bot, "TELEGRAM_CHAT_ID", "")
+    mid = None
+    last_t = [0.0]
+    try:
+        r = requests.post(
+            f"https://api.telegram.org/bot{tok}/sendMessage",
+            json={"chat_id": cid, "text": f"⏳ Starting {yr} EMA {f_start}-{min(200, f_start+4)}..."},
+            timeout=10,
+        ).json()
+        mid = r.get("result", {}).get("message_id")
+    except Exception:
+        pass
+
+    def _prog(txt):
+        if not mid:
+            return
+        now_t = time.time()
+        if now_t - last_t[0] < 1.5:
+            return
+        last_t[0] = now_t
+        try:
+            requests.post(
+                f"https://api.telegram.org/bot{tok}/editMessageText",
+                json={"chat_id": cid, "message_id": mid, "text": txt},
+                timeout=8,
+            )
+        except Exception:
+            pass
+
     try:
         import ema_bt
-        txt, btns = ema_bt.run_batch(yr, f_start, pg)
+        txt, btns = ema_bt.run_batch(yr, f_start, pg, prog=_prog)
+        if mid:
+            try:
+                requests.post(f"https://api.telegram.org/bot{tok}/deleteMessage", json={"chat_id": cid, "message_id": mid}, timeout=5)
+            except Exception:
+                pass
         send_india_inline(txt, btns)
     except Exception as ex:
         send_india_telegram(f"<b>EMA BT ERR:</b> {str(ex)[:300]}")

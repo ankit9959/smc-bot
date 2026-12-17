@@ -23,7 +23,7 @@ def _proxies_dict(px):
         return {"http": px.strip(), "https": px.strip()}
     return None
 
-def _fetch_year(year):
+def _fetch_year(year, prog=None):
     import os
     start_dt = datetime(year - 1, 12, 15, 9, 15, tzinfo=IST)
     now_ist = datetime.now(IST)
@@ -48,6 +48,7 @@ def _fetch_year(year):
     audit = []
     all_ok = True
     for nm, exch, tok, lot in MARKETS:
+        if prog: prog(f"⏳ Loading {year} 3m: {nm}...")
         raw_map = {}
         last_err = ""
         cur = start_dt
@@ -180,6 +181,7 @@ def _fetch_year(year):
         last_d = d_strs[-1] if d_strs else "-"
         extra = f" | ERR: {last_err}" if (n == 0 and last_err) else ""
         audit.append(f"{nm}: {len(days)}d | {n} bars | {first_d}..{last_d}{extra}")
+        if prog: prog(f"✅ Loaded {nm}: {len(days)}d | {n} bars")
         loaded[nm] = (cs, cand_idx, L_ex, L_r, L_p, S_ex, S_r, S_p)
 
     if all_ok:
@@ -249,13 +251,13 @@ def _scan_one_batch(year, f_start, loaded):
     winners.sort(key=lambda x: x[0], reverse=True)
     return f_end, tested, winners
 
-def run_batch(year=2026, f_start=1, page=0):
+def run_batch(year=2026, f_start=1, page=0, prog=None):
     f_start = max(1, min(200, int(f_start)))
     page = max(0, int(page))
     if year in _CACHE:
         loaded, audit = _CACHE[year]
     else:
-        loaded, audit = _fetch_year(year)
+        loaded, audit = _fetch_year(year, prog=prog)
 
     orig_start = f_start
     skipped_batches = 0
@@ -264,6 +266,7 @@ def run_batch(year=2026, f_start=1, page=0):
     f_end = f_start
     cur_start = f_start
     while cur_start <= 200 and skipped_batches < 10:
+        if prog: prog(f"⚙️ Scanning {year} Fast {cur_start}-{min(200, cur_start+BATCH_SIZE-1)} x 1-200...")
         f_end, tested, winners = _scan_one_batch(year, cur_start, loaded)
         total_tested += tested
         if winners or page > 0:
