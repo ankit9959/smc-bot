@@ -33,6 +33,24 @@ def send_india_telegram(msg):
     except Exception as e:
         print("India TG err:", e)
 
+def send_india_inline(msg, buttons):
+    tok = os.environ.get("INDIA_TELEGRAM_TOKEN", "").strip() or ""
+    cid = os.environ.get("TELEGRAM_CHAT_ID", "").strip() or getattr(smc_bot, "TELEGRAM_CHAT_ID", "")
+    if not tok or not cid:
+        return
+    try:
+        requests.post(f"https://api.telegram.org/bot{tok}/sendMessage", json={"chat_id": cid, "text": msg, "parse_mode": "HTML", "reply_markup": {"inline_keyboard": buttons}}, timeout=15)
+    except Exception as e:
+        print("India inline err:", e)
+
+def _run_eb_btn(yr, f_start, pg):
+    try:
+        import ema_bt
+        txt, btns = ema_bt.run_batch(yr, f_start, pg)
+        send_india_inline(txt, btns)
+    except Exception as ex:
+        send_india_telegram(f"<b>EMA BT ERR:</b> {str(ex)[:300]}")
+
 def _ema(vals, n):
     out = [vals[0]] * len(vals); k = 2 / (n + 1)
     for i in range(1, len(vals)): out[i] = vals[i] * k + out[i-1] * (1 - k)
@@ -50,6 +68,21 @@ def _poll_tg_cmds():
             _upd_off = (res[-1]["update_id"] + 1) if res else 0; return
         for u in res:
             _upd_off = u["update_id"] + 1
+            cq = u.get("callback_query")
+            if cq:
+                if str(cq.get("message", {}).get("chat", {}).get("id", "")) == cid:
+                    try:
+                        requests.post(f"https://api.telegram.org/bot{tok}/answerCallbackQuery", json={"callback_query_id": cq["id"]}, timeout=5)
+                    except Exception:
+                        pass
+                    data = cq.get("data", "")
+                    if data.startswith("eb:"):
+                        pts = data.split(":")
+                        if len(pts) == 4:
+                            yr, fs, pg = int(pts[1]), int(pts[2]), int(pts[3])
+                            send_india_telegram(f"Running {yr} EMA {fs}-{min(200, fs+4)} x 1-200 (Pg {pg+1})...")
+                            threading.Thread(target=_run_eb_btn, args=(yr, fs, pg), daemon=True).start()
+                continue
             m = u.get("message", {})
             if str(m.get("chat", {}).get("id", "")) != cid: continue
             txt = m.get("text", "").strip().lower()
@@ -59,6 +92,9 @@ def _poll_tg_cmds():
             elif txt in ("/off", "off", "🔴 auto off"):
                 angel_api._auto_trade = False
                 send_india_telegram("<b>AUTO-TRADE: OFF 🔴</b>\nPaper Mode Active")
+            elif txt in ("/ema", "ema"):
+                send_india_telegram("Starting 2026 3m Full EMA (Fast 1-5 x Slow 1-200)...")
+                threading.Thread(target=_run_eb_btn, args=(2026, 1, 0), daemon=True).start()
             elif txt in ("/btlive", "btlive"):
                 send_india_telegram("Running 1-Year Live-Rule Backtest (~20s)...")
                 threading.Thread(target=lambda: send_india_telegram(angel_api.run_1y_live()), daemon=True).start()
