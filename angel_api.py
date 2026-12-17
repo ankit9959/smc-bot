@@ -378,7 +378,7 @@ def _run_1y_live_inner():
     TF = "THREE_MINUTE"
     TF_LABEL = "3m"
     THETA_PER_BAR = 0.09
-    PART = 7  # 1..10 (Fast 1-2, 3-4, ... 19-20)
+    PART = 8  # 1..10 (Fast 1-2, 3-4, ... 19-20)
     _audit = []
     fasts = [PART * 2 - 1, PART * 2]
     slows = list(range(2, 51))
