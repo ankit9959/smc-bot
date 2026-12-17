@@ -378,7 +378,7 @@ def _run_1y_live_inner():
     TF = "THREE_MINUTE"
     TF_LABEL = "3m"
     THETA_PER_BAR = 0.09
-    PART = 10  # 1..10 (Fast 1-2, 3-4, ... 19-20)
+    PART = 1  # 1..10 (Fast 1-2, 3-4, ... 19-20)
     fasts = [PART * 2 - 1, PART * 2]
     slows = list(range(2, 51))
     adx_list = list(range(1, 71))
@@ -390,7 +390,7 @@ def _run_1y_live_inner():
             return []
         exch = "BSE" if nm == "SENSEX" else "NSE"
         cur = datetime(2025, 12, 15, 9, 15, tzinfo=IST)
-        end = datetime(2026, 12, 16, 15, 30, tzinfo=IST)
+        end = datetime(2025, 12, 31, 15, 30, tzinfo=IST)
         rows, seen = [], set()
         while cur < end:
             nxt = min(cur + timedelta(days=20), end)
@@ -483,7 +483,7 @@ def _run_1y_live_inner():
         for i in range(60, n):
             dt, h, l, c = rows[i]
             d_str = dt.strftime("%Y-%m-%d")
-            if d_str < "2026-01-01":
+            if d_str < "2025-01-01":
                 continue
             if d_str != cur_d:
                 if cur_list:
