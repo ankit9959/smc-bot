@@ -1,0 +1,293 @@
+import time, requests
+from datetime import datetime, timedelta, timezone
+import angel_api
+
+IST = timezone(timedelta(hours=5, minutes=30))
+MARKETS = [
+    ("NIFTY 50", "NSE", "99926000", 65),
+    ("SENSEX", "BSE", "99919000", 20),
+]
+BATCH_SIZE = 5
+PAGE_SIZE = 35
+MIN_PROFIT = 10000.0
+THETA_PER_BAR = 0.09
+CHARGES = 55.0
+DELTA = 0.35
+
+_CACHE = {}
+
+def _proxies_dict(px):
+    if isinstance(px, dict):
+        return px
+    if isinstance(px, str) and px.strip():
+        return {"http": px.strip(), "https": px.strip()}
+    return None
+
+def _fetch_year(year):
+    start_dt = datetime(year - 1, 12, 15)
+    now_ist = datetime.now(IST).replace(tzinfo=None)
+    end_dt = min(datetime(year, 12, 31), now_ist)
+    yr_prefix = f"{year}-01-01"
+
+    px, ak, cc, pin, totp_s = angel_api._cfg()
+    px_d = _proxies_dict(px)
+    jwt = angel_api.ensure_login()
+    if not jwt or jwt is True:
+        jwt = getattr(angel_api, "_jwt", "")
+    hdr = angel_api._hdr(ak, jwt)
+    url = "https://apiconnect.angelone.in/rest/secure/angelbroking/historical/v1/getCandleData"
+
+    loaded = {}
+    audit = []
+    for nm, exch, tok, lot in MARKETS:
+        raw_map = {}
+        cur = start_dt
+        while cur <= end_dt:
+            nxt = min(cur + timedelta(days=24), end_dt)
+            body = {
+                "exchange": exch,
+                "symboltoken": tok,
+                "interval": "THREE_MINUTE",
+                "fromdate": cur.strftime("%Y-%m-%d 09:00"),
+                "todate": nxt.strftime("%Y-%m-%d 15:35"),
+            }
+            data = None
+            for _ in range(2):
+                try:
+                    r = requests.post(url, json=body, headers=hdr, proxies=px_d, timeout=20)
+                    j = r.json()
+                    if j.get("data"):
+                        data = j["data"]
+                        break
+                    if "Invalid Token" in str(j.get("message", "")):
+                        angel_api.ensure_login(force=True)
+                        jwt = getattr(angel_api, "_jwt", jwt)
+                        hdr = angel_api._hdr(ak, jwt)
+                except Exception:
+                    pass
+                time.sleep(0.5)
+            if data:
+                for row in data:
+                    raw_map[row[0]] = row
+            cur = nxt + timedelta(days=1)
+            time.sleep(0.28)
+
+        rows = [raw_map[k] for k in sorted(raw_map.keys())]
+        days = set()
+        cs, hs, ls = [], [], []
+        day_end = [0] * len(rows)
+        d_strs = [r[0][:10] for r in rows]
+        in_win = []
+        for idx, r in enumerate(rows):
+            d_s = d_strs[idx]
+            days.add(d_s)
+            o, h, l, c = float(r[1]), float(r[2]), float(r[3]), float(r[4])
+            hs.append(h); ls.append(l); cs.append(c)
+            mins = int(r[0][11:13]) * 60 + int(r[0][14:16])
+            ok_time = (560 <= mins <= 630) or (810 <= mins <= 870)
+            in_win.append(ok_time and d_s >= yr_prefix)
+
+        n = len(rows)
+        # Pre-compute last bar index of each trading day
+        i = 0
+        while i < n:
+            j = i
+            cur_d = d_strs[i]
+            while j + 1 < n and d_strs[j + 1] == cur_d:
+                j += 1
+            for k in range(i, j + 1):
+                day_end[k] = j
+            i = j + 1
+
+        # Pre-compute unlimited 1R step-trail outcomes for every bar in entry windows
+        cand_idx = []
+        L_ex, L_r, L_p = {}, {}, {}
+        S_ex, S_r, S_p = {}, {}, {}
+        for i in range(1, n):
+            if not in_win[i]:
+                continue
+            de = day_end[i]
+            if i >= de:
+                continue
+            entry = cs[i]
+            has_any = False
+
+            rk_l = entry - ls[i]
+            if rk_l > 0:
+                lock_r = -1.0
+                sl = entry - rk_l
+                ex_bar = de
+                ex_r = (cs[de] - entry) / rk_l
+                for j in range(i + 1, de + 1):
+                    if ls[j] <= sl:
+                        ex_bar = j
+                        ex_r = lock_r
+                        break
+                    fav_r = (hs[j] - entry) / rk_l
+                    if fav_r >= 1.0:
+                        nl = float(int(fav_r) - 1)
+                        if nl > lock_r:
+                            lock_r = nl
+                            sl = entry + lock_r * rk_l
+                held = ex_bar - i
+                pnl = (ex_r * rk_l * DELTA * lot) - (held * THETA_PER_BAR * lot) - CHARGES
+                L_ex[i] = ex_bar; L_r[i] = ex_r; L_p[i] = pnl
+                has_any = True
+
+            rk_s = hs[i] - entry
+            if rk_s > 0:
+                lock_r = -1.0
+                sl = entry + rk_s
+                ex_bar = de
+                ex_r = (entry - cs[de]) / rk_s
+                for j in range(i + 1, de + 1):
+                    if hs[j] >= sl:
+                        ex_bar = j
+                        ex_r = lock_r
+                        break
+                    fav_r = (entry - ls[j]) / rk_s
+                    if fav_r >= 1.0:
+                        nl = float(int(fav_r) - 1)
+                        if nl > lock_r:
+                            lock_r = nl
+                            sl = entry - lock_r * rk_s
+                held = ex_bar - i
+                pnl = (ex_r * rk_s * DELTA * lot) - (held * THETA_PER_BAR * lot) - CHARGES
+                S_ex[i] = ex_bar; S_r[i] = ex_r; S_p[i] = pnl
+                has_any = True
+
+            if has_any:
+                cand_idx.append(i)
+
+        first_d = d_strs[0] if d_strs else "-"
+        last_d = d_strs[-1] if d_strs else "-"
+        audit.append(f"{nm}: {len(days)}d | {n} bars | {first_d}..{last_d}")
+        loaded[nm] = (cs, cand_idx, L_ex, L_r, L_p, S_ex, S_r, S_p)
+
+    _CACHE.clear()
+    _CACHE[year] = (loaded, audit)
+    return loaded, audit
+
+def _ema(vals, p):
+    n = len(vals)
+    if n == 0:
+        return []
+    out = [vals[0]] * n
+    k = 2.0 / (p + 1.0)
+    ik = 1.0 - k
+    prev = vals[0]
+    for i in range(1, n):
+        prev = vals[i] * k + prev * ik
+        out[i] = prev
+    return out
+
+def _eval_pair(ef, es, cand_idx, L_ex, L_r, L_p, S_ex, S_r, S_p):
+    busy = -1
+    tr = 0
+    rr = 0.0
+    tot = 0.0
+    for i in cand_idx:
+        if i <= busy:
+            continue
+        p_diff = ef[i - 1] - es[i - 1]
+        c_diff = ef[i] - es[i]
+        if p_diff <= 0.0 and c_diff > 0.0:
+            if i in L_ex:
+                busy = L_ex[i]
+                tr += 1
+                rr += L_r[i]
+                tot += L_p[i]
+        elif p_diff >= 0.0 and c_diff < 0.0:
+            if i in S_ex:
+                busy = S_ex[i]
+                tr += 1
+                rr += S_r[i]
+                tot += S_p[i]
+    return tot, rr, tr
+
+def run_batch(year=2026, f_start=1, page=0):
+    f_start = max(1, min(200, int(f_start)))
+    f_end = min(200, f_start + BATCH_SIZE - 1)
+    if year in _CACHE:
+        loaded, audit = _CACHE[year]
+    else:
+        loaded, audit = _fetch_year(year)
+
+    fasts = list(range(f_start, f_end + 1))
+    # Pre-compute only the 5 fast EMAs per index (low RAM!)
+    fast_emas = {}
+    for nm, _, _, _ in MARKETS:
+        cs = loaded[nm][0]
+        fast_emas[nm] = {f: _ema(cs, f) for f in fasts}
+
+    winners = []
+    tested = 0
+    # Compute slow EMA 1..200 one at a time across both markets
+    for s in range(1, 201):
+        es_map = {nm: _ema(loaded[nm][0], s) for nm, _, _, _ in MARKETS}
+        for f in fasts:
+            tested += 1
+            if f == s:
+                continue
+            tot_all = 0.0
+            rr_all = 0.0
+            tr_all = 0
+            for nm, _, _, _ in MARKETS:
+                _, cand_idx, L_ex, L_r, L_p, S_ex, S_r, S_p = loaded[nm]
+                t, r, c = _eval_pair(fast_emas[nm][f], es_map[nm], cand_idx, L_ex, L_r, L_p, S_ex, S_r, S_p)
+                tot_all += t; rr_all += r; tr_all += c
+            if tot_all >= MIN_PROFIT and tr_all > 0:
+                winners.append((tot_all, rr_all, tr_all, f, s))
+
+    winners.sort(key=lambda x: x[0], reverse=True)
+    total_w = len(winners)
+    total_pg = max(1, (total_w + PAGE_SIZE - 1) // PAGE_SIZE)
+    page = max(0, min(total_pg - 1, int(page)))
+    chunk = winners[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
+
+    lines = [
+        f"<b>{year} 3m ONLY-EMA | FAST {f_start}-{f_end} x SLOW 1-200</b>",
+        f"<b>Win: 09:20-10:30, 13:30-14:30 | 1R Step-Trail | Tested: {tested}</b>",
+        f"<b>₹10k+ Found: {total_w} | Page: {page + 1}/{total_pg}</b>",
+        "",
+    ]
+    lines += audit
+    lines.append("")
+    if not chunk:
+        lines.append("No setups with ₹+10,000+ in this batch.")
+    else:
+        for i, (tot, rr, tr, f, s) in enumerate(chunk, page * PAGE_SIZE + 1):
+            lines.append(f"{i}. EMA {f}/{s} | T:{tr} | {rr:+.1f}R | ₹{tot:+,.0f}")
+
+    btns = []
+    nav = []
+    if page > 0:
+        nav.append({"text": "⬅️ Prev Pg", "callback_data": f"eb:{year}:{f_start}:{page - 1}"})
+    if page + 1 < total_pg:
+        nav.append({"text": f"📄 Pg {page + 2}/{total_pg}", "callback_data": f"eb:{year}:{f_start}:{page + 1}"})
+    if nav:
+        btns.append(nav)
+
+    batch_row = []
+    if f_start > 1:
+        pf = max(1, f_start - BATCH_SIZE)
+        batch_row.append({"text": f"⬅️ {pf}-{pf + BATCH_SIZE - 1}", "callback_data": f"eb:{year}:{pf}:0"})
+    if f_end < 200:
+        nf = f_end + 1
+        ne = min(200, nf + BATCH_SIZE - 1)
+        batch_row.append({"text": f"➡️ Next ({nf}-{ne})", "callback_data": f"eb:{year}:{nf}:0"})
+    if batch_row:
+        btns.append(batch_row)
+
+    btns.append([
+        {"text": ("✅2026" if year == 2026 else "2026"), "callback_data": f"eb:2026:{f_start}:0"},
+        {"text": ("✅2025" if year == 2025 else "2025"), "callback_data": f"eb:2025:{f_start}:0"},
+        {"text": ("✅2024" if year == 2024 else "2024"), "callback_data": f"eb:2024:{f_start}:0"},
+        {"text": ("✅2023" if year == 2023 else "2023"), "callback_data": f"eb:2023:{f_start}:0"},
+    ])
+    btns.append([
+        {"text": ("✅2022" if year == 2022 else "2022"), "callback_data": f"eb:2022:{f_start}:0"},
+        {"text": ("✅2021" if year == 2021 else "2021"), "callback_data": f"eb:2021:{f_start}:0"},
+        {"text": ("✅2020" if year == 2020 else "2020"), "callback_data": f"eb:2020:{f_start}:0"},
+    ])
+    return "\n".join(lines), btns
