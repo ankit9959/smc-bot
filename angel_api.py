@@ -395,8 +395,8 @@ def _run_1y_live_inner():
         if not tok:
             return []
         exch = "BSE" if nm == "SENSEX" else "NSE"
-        cur = datetime(2022, 12, 15, 9, 15, tzinfo=IST)
-        end = datetime(2023, 12, 31, 15, 30, tzinfo=IST)
+        cur = datetime(2023, 12, 15, 9, 15, tzinfo=IST)
+        end = datetime(2024, 12, 31, 15, 30, tzinfo=IST)
         rows, seen = [], set()
         while cur < end:
             nxt = min(cur + timedelta(days=20), end)
@@ -489,7 +489,7 @@ def _run_1y_live_inner():
         for i in range(60, n):
             dt, h, l, c = rows[i]
             d_str = dt.strftime("%Y-%m-%d")
-            if d_str < "2023-01-01":
+            if d_str < "2024-01-01":
                 continue
             if d_str != cur_d:
                 if cur_list:
@@ -596,7 +596,7 @@ def _run_1y_live_inner():
     res.sort(key=lambda z: z[0], reverse=True)
     wins = sum(1 for x in res if x[0] > 0)
     rwins = sum(1 for x in res if x[1] > 0)
-    out = ["<b>2023 3m TEST | 2025+2026 TOP 20</b>", f"<b>Tested: {len(res)}/{len(TARGET_SET)} | ₹ WIN: {wins}/{len(res)} | R WIN: {rwins}/{len(res)}</b>", ""]
+    out = ["<b>2024 3m TEST | 2025+2026 TOP 20</b>", f"<b>Tested: {len(res)}/{len(TARGET_SET)} | ₹ WIN: {wins}/{len(res)} | R WIN: {rwins}/{len(res)}</b>", ""]
     out += _audit
     for idx, (tot, rr_net, f, slw, amin, rr, trc) in enumerate(res[:25], 1):
         out.append(f"{idx}. EMA {f}/{slw} A{amin}+ 1:{rr} | T:{trc} | {rr_net:+.1f}R | ₹{tot:+,.0f}")
