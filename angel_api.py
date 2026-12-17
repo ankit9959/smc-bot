@@ -375,7 +375,7 @@ def _run_1y_live_inner():
     if not jwt:
         return "ERR: Angel login failed."
 
-    PART = 1  # 1..10 (Fast 1-2, 3-4, ... 19-20)
+    PART = 2  # 1..10 (Fast 1-2, 3-4, ... 19-20)
     fasts = [PART * 2 - 1, PART * 2]
     slows = list(range(2, 51))
     adx_list = list(range(1, 71))  # EXACT 1 by 1, zero gap
