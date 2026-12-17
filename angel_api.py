@@ -375,16 +375,54 @@ def _run_1y_live_inner():
     if not jwt:
         return "ERR: Angel login failed."
 
-    def fetch_15m(nm, s_dt, e_dt):
+    cands = []
+    for f in range(3, 12):
+        for slw in range(max(f + 2, 14), 40):
+            for amin in (12, 13, 14, 15):
+                for rr in (3, 4):
+                    cands.append((f, slw, amin, rr))
+    cands += [
+        (2, 31, 14, 4), (2, 43, 14, 4), (2, 4, 32, 4), (2, 44, 14, 4), (2, 42, 14, 4),
+        (1, 27, 13, 4), (2, 41, 14, 4), (2, 37, 14, 4), (2, 30, 14, 4), (2, 39, 14, 4),
+        (14, 17, 15, 4), (13, 14, 15, 4), (13, 18, 15, 4), (15, 16, 15, 4), (15, 16, 15, 3),
+    ]
+    cands = list(dict.fromkeys(cands))
+    # Focused exact top-100 list from our 2026 Parts 1-10 results
+    top100 = [
+        (5, 23, 14, 4), (5, 24, 14, 4), (5, 23, 14, 3), (4, 26, 14, 4), (6, 22, 14, 4),
+        (6, 23, 14, 4), (5, 24, 14, 3), (5, 25, 14, 4), (6, 22, 14, 3), (6, 23, 14, 3),
+        (5, 23, 13, 4), (6, 21, 14, 3), (6, 21, 14, 4), (5, 24, 13, 4), (4, 26, 14, 3),
+        (5, 23, 13, 3), (5, 31, 14, 4), (6, 22, 13, 4), (4, 27, 14, 4), (5, 31, 14, 3),
+        (6, 23, 13, 4), (5, 25, 14, 3), (8, 20, 14, 4), (4, 30, 14, 4), (7, 20, 14, 3),
+        (5, 23, 12, 4), (8, 20, 14, 3), (7, 21, 14, 4), (9, 17, 14, 3), (7, 22, 14, 4),
+        (7, 20, 14, 4), (4, 25, 14, 4), (3, 31, 14, 4), (4, 26, 13, 4), (8, 19, 14, 4),
+        (7, 21, 14, 3), (9, 17, 14, 4), (6, 22, 15, 4), (7, 22, 14, 3), (8, 19, 14, 3),
+        (10, 16, 14, 3), (5, 32, 14, 4), (9, 18, 14, 4), (4, 30, 14, 3), (10, 15, 14, 3),
+        (10, 15, 14, 4), (3, 32, 14, 4), (4, 25, 14, 3), (10, 17, 14, 4), (9, 18, 14, 3),
+        (4, 27, 14, 3), (3, 33, 14, 4), (10, 16, 14, 4), (3, 34, 14, 4), (7, 27, 14, 4),
+        (4, 34, 14, 4), (5, 32, 14, 3), (3, 31, 14, 3), (4, 28, 14, 4), (4, 29, 14, 4),
+        (7, 27, 14, 3), (10, 17, 13, 4), (9, 19, 14, 4), (5, 29, 14, 4), (4, 38, 14, 3),
+        (4, 38, 14, 4), (7, 21, 15, 4), (8, 21, 14, 4), (10, 17, 14, 3), (5, 34, 14, 4),
+        (8, 20, 13, 4), (4, 26, 12, 4), (7, 19, 14, 4), (4, 35, 14, 4), (7, 19, 14, 3),
+        (4, 31, 14, 4), (8, 20, 15, 4), (9, 19, 14, 3), (9, 17, 13, 3), (7, 20, 13, 3),
+        (8, 20, 13, 3), (10, 15, 15, 4), (11, 14, 14, 3), (10, 17, 15, 4), (9, 17, 13, 4),
+        (10, 16, 13, 3), (12, 13, 14, 3), (11, 14, 14, 4), (9, 19, 13, 4), (9, 17, 15, 4),
+        (12, 13, 14, 4), (11, 15, 14, 4), (11, 15, 14, 3), (11, 15, 13, 4), (11, 14, 15, 4),
+        (2, 31, 14, 4), (14, 17, 15, 4), (2, 43, 14, 4), (2, 4, 32, 4), (15, 16, 15, 4),
+    ]
+    all_ps = sorted(set([x[0] for x in top100] + [x[1] for x in top100]))
+
+    def fetch_15m_22(nm):
         nonlocal jwt
         tok = IDX_TOKS.get(nm)
         if not tok:
             return []
         exch = "BSE" if nm == "SENSEX" else "NSE"
-        cur = s_dt
+        cur = datetime(2021, 11, 20, 9, 15, tzinfo=IST)
+        end = datetime(2022, 12, 31, 15, 30, tzinfo=IST)
         rows, seen = [], set()
-        while cur < e_dt:
-            nxt = min(cur + timedelta(days=60), e_dt)
+        while cur < end:
+            nxt = min(cur + timedelta(days=60), end)
             p = {
                 "exchange": exch,
                 "symboltoken": tok,
@@ -406,26 +444,180 @@ def _run_1y_live_inner():
                 except Exception:
                     pass
                 time.sleep(1.0)
-            time.sleep(0.3)
+            time.sleep(0.35)
             cur = nxt + timedelta(days=1)
         rows.sort(key=lambda z: z[0])
         return rows
 
-    out = ["<b>DATA AUDIT: 2025 vs 2026 (15m)</b>", ""]
+    def calc_ema(vals, period):
+        n = len(vals)
+        out = [0.0] * n
+        if n < period:
+            return out
+        k = 2.0 / (period + 1)
+        out[period - 1] = sum(vals[:period]) / period
+        for i in range(period, n):
+            out[i] = vals[i] * k + out[i - 1] * (1.0 - k)
+        return out
+
+    def calc_adx(rows, period=14):
+        n = len(rows)
+        adx = [0.0] * n
+        if n < period * 2 + 5:
+            return adx
+        trs, pdm, ndm = [0.0] * n, [0.0] * n, [0.0] * n
+        for i in range(1, n):
+            _, h, l, c = rows[i]
+            _, ph, pl, pc = rows[i - 1]
+            trs[i] = max(h - l, abs(h - pc), abs(l - pc))
+            up, dn = h - ph, pl - l
+            pdm[i] = up if (up > dn and up > 0) else 0.0
+            ndm[i] = dn if (dn > up and dn > 0) else 0.0
+        str14 = sum(trs[1:period + 1])
+        sp14 = sum(pdm[1:period + 1])
+        sn14 = sum(ndm[1:period + 1])
+        dx_list = []
+        for i in range(period, n):
+            if i > period:
+                str14 = str14 - (str14 / period) + trs[i]
+                sp14 = sp14 - (sp14 / period) + pdm[i]
+                sn14 = sn14 - (sn14 / period) + ndm[i]
+            pdi = 100.0 * sp14 / str14 if str14 > 0 else 0.0
+            ndi = 100.0 * sn14 / str14 if str14 > 0 else 0.0
+            dx = 100.0 * abs(pdi - ndi) / (pdi + ndi) if (pdi + ndi) > 0 else 0.0
+            dx_list.append((i, dx))
+        if len(dx_list) >= period:
+            cur_adx = sum(x[1] for x in dx_list[:period]) / period
+            adx[dx_list[period - 1][0]] = cur_adx
+            for k in range(period, len(dx_list)):
+                cur_adx = (cur_adx * (period - 1) + dx_list[k][1]) / period
+                adx[dx_list[k][0]] = cur_adx
+        return adx
+
+    lots = {"NIFTY 50": 65, "SENSEX": 20}
+    data = {}
+    audit = []
     for nm in ["NIFTY 50", "SENSEX"]:
-        rows = fetch_15m(nm, datetime(2025, 1, 1, 9, 15, tzinfo=IST), datetime(2026, 12, 16, 15, 30, tzinfo=IST))
-        r25 = [r for r in rows if r[0].strftime("%Y") == "2025"]
-        r26 = [r for r in rows if r[0].strftime("%Y") == "2026"]
-        d25 = len(set(r[0].strftime("%Y-%m-%d") for r in r25))
-        d26 = len(set(r[0].strftime("%Y-%m-%d") for r in r26))
-        out.append(f"<b>{nm}</b>")
-        if r25:
-            out.append(f"2025: {d25}d | {len(r25)} bars | {r25[0][0].strftime('%Y-%m-%d')}({r25[0][3]:,.0f}) to {r25[-1][0].strftime('%Y-%m-%d')}({r25[-1][3]:,.0f})")
-        else:
-            out.append("2025: EMPTY!")
-        if r26:
-            out.append(f"2026: {d26}d | {len(r26)} bars | {r26[0][0].strftime('%Y-%m-%d')}({r26[0][3]:,.0f}) to {r26[-1][0].strftime('%Y-%m-%d')}({r26[-1][3]:,.0f})")
-        else:
-            out.append("2026: EMPTY!")
-        out.append("")
+        rows = fetch_15m_22(nm)
+        r22 = [r for r in rows if r[0].strftime("%Y") == "2022"]
+        d22 = len(set(r[0].strftime("%Y-%m-%d") for r in r22))
+        audit.append(f"{nm}: {d22}d | {len(r22)} bars")
+        if len(rows) < 120 or not r22:
+            continue
+        closes = [r[3] for r in rows]
+        emas = {p: calc_ema(closes, p) for p in all_ps}
+        adx = calc_adx(rows, 14)
+        n = len(rows)
+        day_bars = []
+        cur_d, cur_list = None, []
+        for i in range(60, n):
+            dt, h, l, c = rows[i]
+            d_str = dt.strftime("%Y-%m-%d")
+            if d_str < "2022-01-01" or d_str > "2022-12-31":
+                continue
+            if d_str != cur_d:
+                if cur_list:
+                    day_bars.append(cur_list)
+                cur_d = d_str
+                cur_list = []
+            cur_list.append((i, dt.strftime("%H:%M"), h, l, c))
+        if cur_list:
+            day_bars.append(cur_list)
+        lot = lots[nm]
+        ce3, pe3, ce4, pe4 = [None] * n, [None] * n, [None] * n, [None] * n
+
+        def sim(bars, idx_b, sig, rr):
+            i, hm, h, l, c = bars[idx_b]
+            if hm < "09:15" or hm >= "15:00":
+                return None
+            entry = c
+            if sig == "CE":
+                sl = min(rows[k][2] for k in range(max(0, i - 4), i + 1))
+                rk = entry - sl
+            else:
+                sl = max(rows[k][1] for k in range(max(0, i - 4), i + 1))
+                rk = sl - entry
+            if rk < 0.0005 * entry or rk > 0.015 * entry:
+                return None
+            be = False
+            ex_r = 0.0
+            held = 0
+            for j in range(idx_b + 1, len(bars)):
+                _, jm, jh, jl, jc = bars[j]
+                held += 1
+                cur_sl = entry if be else sl
+                if sig == "CE":
+                    if jl <= cur_sl:
+                        ex_r = 0.0 if be else -1.0
+                        break
+                    if jh >= entry + rr * rk:
+                        ex_r = rr
+                        break
+                    if not be and jh >= entry + rk:
+                        be = True
+                else:
+                    if jh >= cur_sl:
+                        ex_r = 0.0 if be else -1.0
+                        break
+                    if jl <= entry - rr * rk:
+                        ex_r = rr
+                        break
+                    if not be and jl <= entry - rk:
+                        be = True
+                if jm >= "15:15":
+                    ex_r = ((jc - entry) / rk) if sig == "CE" else ((entry - jc) / rk)
+                    break
+            return (ex_r * rk * 0.35 * lot) - (held * 0.45 * lot) - 55.0
+
+        for bars in day_bars:
+            for idx_b in range(len(bars)):
+                i = bars[idx_b][0]
+                ce3[i] = sim(bars, idx_b, "CE", 3.0)
+                pe3[i] = sim(bars, idx_b, "PE", 3.0)
+                ce4[i] = sim(bars, idx_b, "CE", 4.0)
+                pe4[i] = sim(bars, idx_b, "PE", 4.0)
+        data[nm] = (emas, adx, day_bars, ce3, pe3, ce4, pe4)
+
+    if not data:
+        return "<b>2022 DATA EMPTY:</b>\n" + "\n".join(audit)
+
+    by_pair = {}
+    for f, slw, amin, rr in top100:
+        by_pair.setdefault((f, slw), set()).add((amin, rr))
+
+    res = []
+    for (f, slw), combos in by_pair.items():
+        cs_all = []
+        for nm, (emas, adx, day_bars, ce3, pe3, ce4, pe4) in data.items():
+            ef, es = emas[f], emas[slw]
+            for bars in day_bars:
+                cs = []
+                for idx_b in range(len(bars)):
+                    i = bars[idx_b][0]
+                    if ef[i - 1] <= es[i - 1] and ef[i] > es[i] and ce3[i] is not None:
+                        cs.append((adx[i], ce3[i], ce4[i]))
+                    elif ef[i - 1] >= es[i - 1] and ef[i] < es[i] and pe3[i] is not None:
+                        cs.append((adx[i], pe3[i], pe4[i]))
+                if cs:
+                    cs_all.append(cs)
+        for amin, rr in combos:
+            tot, trc = 0.0, 0
+            for cs in cs_all:
+                for ax, p3, p4 in cs:
+                    if ax >= amin:
+                        tot += p3 if rr == 3 else p4
+                        trc += 1
+                        break
+            res.append((tot, f, slw, amin, rr, trc))
+
+    res.sort(key=lambda z: z[0], reverse=True)
+    pos22 = sum(1 for x in res if x[0] > 0)
+    out = [
+        "<b>2022 TEST | 2026 TOP 100 (15m, NIFTY+SENSEX)</b>",
+        " | ".join(audit),
+        f"<b>2022 WIN: {pos22}/{len(res)} | 1:1 BE, Fixed 1L</b>",
+        "",
+    ]
+    for idx, (tot, f, slw, amin, rr, trc) in enumerate(res[:25], 1):
+        out.append(f"{idx}. EMA {f}/{slw} A{amin}+ 1:{rr} | T:{trc} | ₹{tot:+,.0f}")
     return "\n".join(out)
