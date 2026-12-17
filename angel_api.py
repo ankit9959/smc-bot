@@ -378,7 +378,8 @@ def _run_1y_live_inner():
     TF = "THREE_MINUTE"
     TF_LABEL = "3m"
     THETA_PER_BAR = 0.09
-    PART = 4  # 1..10 (Fast 1-2, 3-4, ... 19-20)
+    PART = 5  # 1..10 (Fast 1-2, 3-4, ... 19-20)
+    _audit = []
     fasts = [PART * 2 - 1, PART * 2]
     slows = list(range(2, 51))
     adx_list = list(range(1, 71))
@@ -488,6 +489,7 @@ def _run_1y_live_inner():
             if d_str != cur_d:
                 if cur_list:
                     day_bars.append(cur_list)
+                _audit.append(f"IDX{len(_audit)+1}: {len(day_bars)}d | {sum(len(x) for x in day_bars)} bars | {str(rows[0][0])[:10]}..{str(rows[-1][0])[:10]}")
                 cur_d = d_str
                 cur_list = []
             cur_list.append((i, dt.strftime("%H:%M"), h, l, c))
@@ -587,6 +589,7 @@ def _run_1y_live_inner():
 
     res.sort(key=lambda z: z[0], reverse=True)
     out = [f"<b>2025 {TF_LABEL} | PART {PART}/10 (FAST {fasts[0]}-{fasts[1]}, SLOW 2-50, ADX 1-70)</b>", "<b>NIFTY 50 + SENSEX | 1:1 BE | Fixed 1L + Pure R</b>", ""]
+    out += _audit
     for idx, (tot, rr_net, f, slw, amin, rr, trc) in enumerate(res[:20], 1):
         out.append(f"{idx}. EMA {f}/{slw} A{amin}+ 1:{rr} | T:{trc} | {rr_net:+.1f}R | ₹{tot:+,.0f}")
     return "\n".join(out)
