@@ -389,7 +389,7 @@ def _run_1y_live_inner():
         if not tok:
             return []
         exch = "BSE" if nm == "SENSEX" else "NSE"
-        cur = datetime(2025, 12, 15, 9, 15, tzinfo=IST)
+        cur = datetime(2024, 12, 15, 9, 15, tzinfo=IST)
         end = datetime(2025, 12, 31, 15, 30, tzinfo=IST)
         rows, seen = [], set()
         while cur < end:
@@ -586,7 +586,7 @@ def _run_1y_live_inner():
                     res.append((s4[amin], r4[amin], f, slw, amin, 4, t3[amin]))
 
     res.sort(key=lambda z: z[0], reverse=True)
-    out = [f"<b>2026 {TF_LABEL} | PART {PART}/10 (FAST {fasts[0]}-{fasts[1]}, SLOW 2-50, ADX 1-70)</b>", "<b>NIFTY 50 + SENSEX | 1:1 BE | Fixed 1L + Pure R</b>", ""]
+    out = [f"<b>2025 {TF_LABEL} | PART {PART}/10 (FAST {fasts[0]}-{fasts[1]}, SLOW 2-50, ADX 1-70)</b>", "<b>NIFTY 50 + SENSEX | 1:1 BE | Fixed 1L + Pure R</b>", ""]
     for idx, (tot, rr_net, f, slw, amin, rr, trc) in enumerate(res[:20], 1):
         out.append(f"{idx}. EMA {f}/{slw} A{amin}+ 1:{rr} | T:{trc} | {rr_net:+.1f}R | ₹{tot:+,.0f}")
     return "\n".join(out)
