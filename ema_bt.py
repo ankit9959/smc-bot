@@ -119,7 +119,7 @@ def _fetch_year(year):
             entry = cs[i]
             has_any = False
 
-            rk_l = entry - ls[i]
+            rk_l = entry - min(ls[max(0, i-4):i+1])
             if rk_l > 0:
                 lock_r = -1.0
                 sl = entry - rk_l
@@ -138,7 +138,7 @@ def _fetch_year(year):
                 L_ex[i] = ex_bar; L_r[i] = ex_r; L_p[i] = pnl
                 has_any = True
 
-            rk_s = hs[i] - entry
+            rk_s = max(hs[max(0, i-4):i+1]) - entry
             if rk_s > 0:
                 lock_r = -1.0
                 sl = entry + rk_s
@@ -271,7 +271,7 @@ def run_batch(year=2026, f_start=1, page=0):
     skip_note = f" | Skipped Empty: {skipped_batches}" if skipped_batches else ""
     lines = [
         f"<b>{year} 3m ONLY-EMA | FAST {f_start}-{f_end} x SLOW 1-200</b>",
-        f"<b>Win: 09:20-10:30, 13:30-14:30 | 1R Step-Trail</b>",
+        f"<b>Win: 09:20-10:30, 13:30-14:30 | 5C-SL | 1R Step-Trail</b>",
         f"<b>Scanned: {orig_start}-{f_end} ({total_tested} pairs){skip_note}</b>",
         f"<b>₹10k+: {s_idx + 1 if chunk else 0}-{e_idx} of {total_w}</b>",
         "",
