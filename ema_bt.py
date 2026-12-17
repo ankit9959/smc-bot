@@ -8,7 +8,7 @@ MARKETS = [
     ("SENSEX", "BSE", "99919000", 20),
 ]
 BATCH_SIZE = 5
-PAGE_SIZE = 35
+PAGE_SIZE = 75
 MIN_PROFIT = 10000.0
 THETA_PER_BAR = 0.09
 CHARGES = 55.0
@@ -235,12 +235,12 @@ def _scan_one_batch(year, f_start, loaded):
 
 def run_batch(year=2026, f_start=1, page=0):
     f_start = max(1, min(200, int(f_start)))
+    page = max(0, int(page))
     if year in _CACHE:
         loaded, audit = _CACHE[year]
     else:
         loaded, audit = _fetch_year(year)
 
-    # Auto-skip batches with 0 setups >= ₹10,000 (up to 10 batches per click)
     orig_start = f_start
     skipped_batches = 0
     total_tested = 0
@@ -263,48 +263,38 @@ def run_batch(year=2026, f_start=1, page=0):
 
     total_w = len(winners)
     total_pg = max(1, (total_w + PAGE_SIZE - 1) // PAGE_SIZE)
-    page = max(0, min(total_pg - 1, int(page)))
-    chunk = winners[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
+    page = max(0, min(total_pg - 1, page))
+    s_idx = page * PAGE_SIZE
+    e_idx = min(total_w, s_idx + PAGE_SIZE)
+    chunk = winners[s_idx:e_idx]
 
-    skip_note = f" | Skipped Empty: {skipped_batches} batch" if skipped_batches else ""
+    skip_note = f" | Skipped Empty: {skipped_batches}" if skipped_batches else ""
     lines = [
         f"<b>{year} 3m ONLY-EMA | FAST {f_start}-{f_end} x SLOW 1-200</b>",
         f"<b>Win: 09:20-10:30, 13:30-14:30 | 1R Step-Trail</b>",
         f"<b>Scanned: {orig_start}-{f_end} ({total_tested} pairs){skip_note}</b>",
-        f"<b>₹10k+ Found: {total_w} | Page: {page + 1}/{total_pg}</b>",
+        f"<b>₹10k+: {s_idx + 1 if chunk else 0}-{e_idx} of {total_w}</b>",
         "",
     ]
     lines += audit
     lines.append("")
     if not chunk:
         if f_end >= 200:
-            lines.append("DONE! Reached Fast 200 — no more ₹+10,000+ setups found.")
+            lines.append("DONE! Reached Fast 200 — all ₹+10,000+ setups complete.")
         else:
-            lines.append(f"0 setups ≥ ₹10,000 in Fast {orig_start}-{f_end}. Tap Next to auto-scan further!")
+            lines.append(f"0 setups >= ₹10,000 in Fast {orig_start}-{f_end}. Tap Next to continue.")
     else:
-        for i_w, (tot, rr, tr, f, s_p) in enumerate(chunk, page * PAGE_SIZE + 1):
+        for i_w, (tot, rr, tr, f, s_p) in enumerate(chunk, s_idx + 1):
             lines.append(f"{i_w}. EMA {f}/{s_p} | T:{tr} | {rr:+.1f}R | ₹{tot:+,.0f}")
 
     btns = []
-    nav = []
-    if page > 0:
-        nav.append({"text": "⬅️ Prev Pg", "callback_data": f"eb:{year}:{f_start}:{page - 1}"})
+    # Single smart Next button: remaining ₹10k+ in this batch first, else next batch
     if page + 1 < total_pg:
-        nav.append({"text": f"📄 Pg {page + 2}/{total_pg}", "callback_data": f"eb:{year}:{f_start}:{page + 1}"})
-    if nav:
-        btns.append(nav)
-
-    batch_row = []
-    if f_start > 1:
-        pf = max(1, f_start - BATCH_SIZE)
-        batch_row.append({"text": f"⬅️ {pf}-{pf + BATCH_SIZE - 1}", "callback_data": f"eb:{year}:{pf}:0"})
-    if f_end < 200:
+        rem = total_w - e_idx
+        btns.append([{"text": f"➡️ Next ({rem} more in {f_start}-{f_end})", "callback_data": f"eb:{year}:{f_start}:{page + 1}"}])
+    elif f_end < 200:
         nf = f_end + 1
-        ne = min(200, nf + BATCH_SIZE - 1)
-        lbl = f"➡️ Next ₹10k+ ({nf}+)" if not chunk else f"➡️ Next ({nf}-{ne})"
-        batch_row.append({"text": lbl, "callback_data": f"eb:{year}:{nf}:0"})
-    if batch_row:
-        btns.append(batch_row)
+        btns.append([{"text": f"➡️ Next (from Fast {nf}+)", "callback_data": f"eb:{year}:{nf}:0"}])
 
     btns.append([
         {"text": ("✅2026" if year == 2026 else "2026"), "callback_data": "eb:2026:1:0"},
