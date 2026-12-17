@@ -24,55 +24,64 @@ def _proxies_dict(px):
     return None
 
 def _fetch_year(year):
-    start_dt = datetime(year - 1, 12, 15)
-    now_ist = datetime.now(IST).replace(tzinfo=None)
-    end_dt = min(datetime(year, 12, 31), now_ist)
+    import os
+    start_dt = datetime(year - 1, 12, 15, 9, 15, tzinfo=IST)
+    now_ist = datetime.now(IST)
+    end_dt = min(datetime(year, 12, 31, 15, 30, tzinfo=IST), now_ist)
     yr_prefix = f"{year}-01-01"
 
-    px, ak, cc, pin, totp_s = angel_api._cfg()
-    px_d = _proxies_dict(px)
-    jwt = angel_api.ensure_login()
-    if not jwt or jwt is True:
-        jwt = getattr(angel_api, "_jwt", "")
+    ak = os.environ.get("ANGEL_API_KEY", "").strip()
+    px_str = os.environ.get("STATIC_PROXY_URL", "").strip()
+    px_d = {"http": px_str, "https": px_str} if px_str else None
+    url = getattr(angel_api, "CANDLE_URL", "https://apiconnect.angelone.in/rest/secure/angelbroking/historical/v1/getCandleData")
+
+    res_login = angel_api.ensure_login(force=True)
+    if isinstance(res_login, (tuple, list)):
+        jwt = str(res_login[0] or "")
+    elif isinstance(res_login, str):
+        jwt = res_login
+    else:
+        jwt = str(getattr(angel_api, "_jwt", "") or "")
     hdr = angel_api._hdr(ak, jwt)
-    url = "https://apiconnect.angelone.in/rest/secure/angelbroking/historical/v1/getCandleData"
 
     loaded = {}
     audit = []
+    all_ok = True
     for nm, exch, tok, lot in MARKETS:
         raw_map = {}
+        last_err = ""
         cur = start_dt
-        while cur <= end_dt:
-            nxt = min(cur + timedelta(days=24), end_dt)
+        while cur < end_dt:
+            nxt = min(cur + timedelta(days=20), end_dt)
             body = {
                 "exchange": exch,
                 "symboltoken": tok,
                 "interval": "THREE_MINUTE",
-                "fromdate": cur.strftime("%Y-%m-%d 09:00"),
-                "todate": nxt.strftime("%Y-%m-%d 15:35"),
+                "fromdate": cur.strftime("%Y-%m-%d 09:15"),
+                "todate": nxt.strftime("%Y-%m-%d 15:30"),
             }
-            data = None
-            for _ in range(2):
+            for _ in range(3):
                 try:
-                    r = requests.post(url, json=body, headers=hdr, proxies=px_d, timeout=20)
-                    j = r.json()
-                    if j.get("data"):
-                        data = j["data"]
+                    r = requests.post(url, headers=hdr, json=body, proxies=px_d, timeout=15).json()
+                    d_arr = r.get("data") or []
+                    if d_arr:
+                        for x in d_arr:
+                            raw_map[x[0]] = x
                         break
-                    if "Invalid Token" in str(j.get("message", "")):
-                        angel_api.ensure_login(force=True)
-                        jwt = getattr(angel_api, "_jwt", jwt)
-                        hdr = angel_api._hdr(ak, jwt)
-                except Exception:
-                    pass
-                time.sleep(0.5)
-            if data:
-                for row in data:
-                    raw_map[row[0]] = row
+                    last_err = str(r.get("message") or r.get("errorcode") or r)[:80]
+                    if "Invalid" in last_err or "Token" in last_err:
+                        rl = angel_api.ensure_login(force=True)
+                        jwt = rl[0] if isinstance(rl, (tuple, list)) else (rl if isinstance(rl, str) else getattr(angel_api, "_jwt", jwt))
+                        hdr = angel_api._hdr(ak, str(jwt))
+                except Exception as ex:
+                    last_err = str(ex)[:80]
+                time.sleep(1.0)
+            time.sleep(0.3)
             cur = nxt + timedelta(days=1)
-            time.sleep(0.28)
 
         rows = [raw_map[k] for k in sorted(raw_map.keys())]
+        if not rows:
+            all_ok = False
         days = set()
         cs, hs, ls = [], [], []
         day_end = [0] * len(rows)
@@ -81,25 +90,23 @@ def _fetch_year(year):
         for idx, r in enumerate(rows):
             d_s = d_strs[idx]
             days.add(d_s)
-            o, h, l, c = float(r[1]), float(r[2]), float(r[3]), float(r[4])
+            h, l, c = float(r[2]), float(r[3]), float(r[4])
             hs.append(h); ls.append(l); cs.append(c)
             mins = int(r[0][11:13]) * 60 + int(r[0][14:16])
             ok_time = (560 <= mins <= 630) or (810 <= mins <= 870)
             in_win.append(ok_time and d_s >= yr_prefix)
 
         n = len(rows)
-        # Pre-compute last bar index of each trading day
         i = 0
         while i < n:
-            j = i
+            k = i
             cur_d = d_strs[i]
-            while j + 1 < n and d_strs[j + 1] == cur_d:
-                j += 1
-            for k in range(i, j + 1):
-                day_end[k] = j
-            i = j + 1
+            while k + 1 < n and d_strs[k + 1] == cur_d:
+                k += 1
+            for m in range(i, k + 1):
+                day_end[m] = k
+            i = k + 1
 
-        # Pre-compute unlimited 1R step-trail outcomes for every bar in entry windows
         cand_idx = []
         L_ex, L_r, L_p = {}, {}, {}
         S_ex, S_r, S_p = {}, {}, {}
@@ -118,17 +125,14 @@ def _fetch_year(year):
                 sl = entry - rk_l
                 ex_bar = de
                 ex_r = (cs[de] - entry) / rk_l
-                for j in range(i + 1, de + 1):
-                    if ls[j] <= sl:
-                        ex_bar = j
-                        ex_r = lock_r
-                        break
-                    fav_r = (hs[j] - entry) / rk_l
+                for m in range(i + 1, de + 1):
+                    if ls[m] <= sl:
+                        ex_bar = m; ex_r = lock_r; break
+                    fav_r = (hs[m] - entry) / rk_l
                     if fav_r >= 1.0:
                         nl = float(int(fav_r) - 1)
                         if nl > lock_r:
-                            lock_r = nl
-                            sl = entry + lock_r * rk_l
+                            lock_r = nl; sl = entry + lock_r * rk_l
                 held = ex_bar - i
                 pnl = (ex_r * rk_l * DELTA * lot) - (held * THETA_PER_BAR * lot) - CHARGES
                 L_ex[i] = ex_bar; L_r[i] = ex_r; L_p[i] = pnl
@@ -140,17 +144,14 @@ def _fetch_year(year):
                 sl = entry + rk_s
                 ex_bar = de
                 ex_r = (entry - cs[de]) / rk_s
-                for j in range(i + 1, de + 1):
-                    if hs[j] >= sl:
-                        ex_bar = j
-                        ex_r = lock_r
-                        break
-                    fav_r = (entry - ls[j]) / rk_s
+                for m in range(i + 1, de + 1):
+                    if hs[m] >= sl:
+                        ex_bar = m; ex_r = lock_r; break
+                    fav_r = (entry - ls[m]) / rk_s
                     if fav_r >= 1.0:
                         nl = float(int(fav_r) - 1)
                         if nl > lock_r:
-                            lock_r = nl
-                            sl = entry - lock_r * rk_s
+                            lock_r = nl; sl = entry - lock_r * rk_s
                 held = ex_bar - i
                 pnl = (ex_r * rk_s * DELTA * lot) - (held * THETA_PER_BAR * lot) - CHARGES
                 S_ex[i] = ex_bar; S_r[i] = ex_r; S_p[i] = pnl
@@ -161,11 +162,13 @@ def _fetch_year(year):
 
         first_d = d_strs[0] if d_strs else "-"
         last_d = d_strs[-1] if d_strs else "-"
-        audit.append(f"{nm}: {len(days)}d | {n} bars | {first_d}..{last_d}")
+        extra = f" | ERR: {last_err}" if (n == 0 and last_err) else ""
+        audit.append(f"{nm}: {len(days)}d | {n} bars | {first_d}..{last_d}{extra}")
         loaded[nm] = (cs, cand_idx, L_ex, L_r, L_p, S_ex, S_r, S_p)
 
-    _CACHE.clear()
-    _CACHE[year] = (loaded, audit)
+    if all_ok:
+        _CACHE.clear()
+        _CACHE[year] = (loaded, audit)
     return loaded, audit
 
 def _ema(vals, p):
