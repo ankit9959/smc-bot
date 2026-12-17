@@ -375,22 +375,33 @@ def _run_1y_live_inner():
     if not jwt:
         return "ERR: Angel login failed."
 
-    PART = 10  # 1..10 (Fast 1-2, 3-4, ... 19-20)
-    fasts = [PART * 2 - 1, PART * 2]
-    slows = list(range(2, 51))
-    adx_list = list(range(1, 71))  # EXACT 1 by 1, zero gap
+    # All exact Top candidates from Parts 1-10 (100+ combos covering Fast 1-16)
+    cands = []
+    # Exact cluster covering all 2026 Top 100 winners from Parts 1-10
+    for f in range(3, 12):
+        for slw in range(max(f + 2, 14), 40):
+            for amin in (12, 13, 14, 15):
+                for rr in (3, 4):
+                    cands.append((f, slw, amin, rr))
+    # Plus top Part 1/7/8 outliers
+    cands += [
+        (2, 31, 14, 4), (2, 43, 14, 4), (2, 4, 32, 4), (2, 44, 14, 4), (2, 42, 14, 4),
+        (1, 27, 13, 4), (2, 41, 14, 4), (2, 37, 14, 4), (2, 30, 14, 4), (2, 39, 14, 4),
+        (14, 17, 15, 4), (13, 14, 15, 4), (13, 18, 15, 4), (15, 16, 15, 4), (15, 16, 15, 3),
+    ]
+    cands = list(dict.fromkeys(cands))
+    all_ps = sorted(set([x[0] for x in cands] + [x[1] for x in cands]))
 
-    def fetch_15m_26(nm):
+    def fetch_15m(nm, s_dt, e_dt):
         nonlocal jwt
         tok = IDX_TOKS.get(nm)
         if not tok:
             return []
         exch = "BSE" if nm == "SENSEX" else "NSE"
-        cur = datetime(2025, 11, 20, 9, 15, tzinfo=IST)
-        end = datetime(2026, 12, 16, 15, 30, tzinfo=IST)
+        cur = s_dt
         rows, seen = [], set()
-        while cur < end:
-            nxt = min(cur + timedelta(days=60), end)
+        while cur < e_dt:
+            nxt = min(cur + timedelta(days=60), e_dt)
             p = {
                 "exchange": exch,
                 "symboltoken": tok,
@@ -465,32 +476,30 @@ def _run_1y_live_inner():
         return adx
 
     lots = {"NIFTY 50": 65, "SENSEX": 20}
-    all_ps = sorted(set(fasts + slows))
     data = {}
     for nm in ["NIFTY 50", "SENSEX"]:
-        rows = fetch_15m_26(nm)
-        if len(rows) < 120:
+        rows = fetch_15m(nm, datetime(2024, 11, 20, 9, 15, tzinfo=IST), datetime(2026, 12, 16, 15, 30, tzinfo=IST))
+        if len(rows) < 200:
             continue
         closes = [r[3] for r in rows]
         emas = {p: calc_ema(closes, p) for p in all_ps}
         adx = calc_adx(rows, 14)
         n = len(rows)
-        day_bars = []
+        days25, days26 = [], []
         cur_d, cur_list = None, []
         for i in range(60, n):
             dt, h, l, c = rows[i]
             d_str = dt.strftime("%Y-%m-%d")
-            if d_str < "2026-01-01":
+            if d_str < "2025-01-01":
                 continue
-            hm = dt.strftime("%H:%M")
             if d_str != cur_d:
                 if cur_list:
-                    day_bars.append(cur_list)
+                    (days25 if cur_d.startswith("2025") else days26).append(cur_list)
                 cur_d = d_str
                 cur_list = []
-            cur_list.append((i, hm, h, l, c))
+            cur_list.append((i, dt.strftime("%H:%M"), h, l, c))
         if cur_list:
-            day_bars.append(cur_list)
+            (days25 if cur_d.startswith("2025") else days26).append(cur_list)
         lot = lots[nm]
         ce3, pe3, ce4, pe4 = [None] * n, [None] * n, [None] * n, [None] * n
 
@@ -537,57 +546,61 @@ def _run_1y_live_inner():
                     break
             return (ex_r * rk * 0.35 * lot) - (held * 0.45 * lot) - 55.0
 
-        for bars in day_bars:
+        for bars in (days25 + days26):
             for idx_b in range(len(bars)):
                 i = bars[idx_b][0]
                 ce3[i] = sim(bars, idx_b, "CE", 3.0)
                 pe3[i] = sim(bars, idx_b, "PE", 3.0)
                 ce4[i] = sim(bars, idx_b, "CE", 4.0)
                 pe4[i] = sim(bars, idx_b, "PE", 4.0)
-        data[nm] = (emas, adx, day_bars, ce3, pe3, ce4, pe4)
+        data[nm] = (emas, adx, days25, days26, ce3, pe3, ce4, pe4)
 
-    res = []
-    for f in fasts:
-        for slw in slows:
-            if f >= slw:
-                continue
-            # Collect candidate crossovers per day ONCE for all ADX 1..70
-            day_cands = []
-            for nm, (emas, adx, day_bars, ce3, pe3, ce4, pe4) in data.items():
+    def eval_year(pairs, yr_key):
+        out_map = {}
+        by_pair = {}
+        for f, slw, amin, rr in pairs:
+            by_pair.setdefault((f, slw), set()).add((amin, rr))
+        for (f, slw), combos in by_pair.items():
+            cands_yr = []
+            for nm, (emas, adx, d25, d26, ce3, pe3, ce4, pe4) in data.items():
                 ef, es = emas[f], emas[slw]
-                for bars in day_bars:
+                dl = d25 if yr_key == "2025" else d26
+                for bars in dl:
                     cs = []
                     for idx_b in range(len(bars)):
                         i = bars[idx_b][0]
-                        if ef[i - 1] <= es[i - 1] and ef[i] > es[i]:
-                            p3, p4 = ce3[i], ce4[i]
-                            if p3 is not None:
-                                cs.append((adx[i], p3, p4))
-                        elif ef[i - 1] >= es[i - 1] and ef[i] < es[i]:
-                            p3, p4 = pe3[i], pe4[i]
-                            if p3 is not None:
-                                cs.append((adx[i], p3, p4))
+                        if ef[i - 1] <= es[i - 1] and ef[i] > es[i] and ce3[i] is not None:
+                            cs.append((adx[i], ce3[i], ce4[i]))
+                        elif ef[i - 1] >= es[i - 1] and ef[i] < es[i] and pe3[i] is not None:
+                            cs.append((adx[i], pe3[i], pe4[i]))
                     if cs:
-                        day_cands.append(cs)
-
-            t3 = [0] * 71
-            s3 = [0.0] * 71
-            s4 = [0.0] * 71
-            for cs in day_cands:
-                for amin in adx_list:
+                        cands_yr.append(cs)
+            for amin, rr in combos:
+                tot = 0.0
+                for cs in cands_yr:
                     for ax, p3, p4 in cs:
                         if ax >= amin:
-                            t3[amin] += 1
-                            s3[amin] += p3
-                            s4[amin] += p4
+                            tot += p3 if rr == 3 else p4
                             break
-            for amin in adx_list:
-                if t3[amin] >= 30:
-                    res.append((s3[amin], f, slw, amin, 3, t3[amin]))
-                    res.append((s4[amin], f, slw, amin, 4, t3[amin]))
+                out_map[(f, slw, amin, rr)] = tot
+        return out_map
 
-    res.sort(key=lambda z: z[0], reverse=True)
-    out = [f"<b>2026 15m | PART {PART}/10 (FAST {fasts[0]}-{fasts[1]}, SLOW 2-50, ADX 1-70)</b>", "<b>NIFTY 50 + SENSEX | 1:1 BE | Min 30T</b>", ""]
-    for idx, (tot, f, slw, amin, rr, trc) in enumerate(res[:20], 1):
-        out.append(f"{idx}. EMA {f}/{slw} ADX{amin}+ 1:{rr} | T:{trc} | ₹{tot:+,.0f}")
+    m26 = eval_year(cands, "2026")
+    top100 = sorted(cands, key=lambda k: m26[k], reverse=True)[:100]
+    m25 = eval_year(top100, "2025")
+
+    both_win = [k for k in top100 if m25[k] > 0 and m26[k] > 0]
+    ranked = sorted(top100, key=lambda k: m25[k], reverse=True)
+    pos25 = sum(1 for k in top100 if m25[k] > 0)
+
+    out = [
+        "<b>TOP 100 (2026) TESTED IN 2025 | 15m NIFTY+SENSEX</b>",
+        f"<b>2025 WIN: {pos25}/100 | BOTH YEARS WIN: {len(both_win)}/100</b>",
+        "<b>BEST 25 BY 2025 RESULT (1:1 BE, 1L):</b>",
+        "",
+    ]
+    for idx, k in enumerate(ranked[:25], 1):
+        f, slw, amin, rr = k
+        p25, p26 = m25[k], m26[k]
+        out.append(f"{idx}. EMA {f}/{slw} A{amin}+ 1:{rr} | 25:₹{p25:+,.0f} | 26:₹{p26:+,.0f} | 2Y:₹{p25+p26:+,.0f}")
     return "\n".join(out)
