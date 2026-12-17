@@ -157,7 +157,7 @@ def _fetch_year(year, prog=None):
                         lock_r = nl; sl = entry + lock_r * rk_l
                 held = ex_bar - i
                 pnl = (ex_r * rk_l * DELTA * lot) - (held * THETA_PER_BAR * lot) - CHARGES
-                L_ex[i] = ex_bar; L_r[i] = ex_r; L_p[i] = pnl
+                L_ex[i] = de; L_r[i] = ex_r; L_p[i] = pnl
                 has_any = True
 
             rk_s = max(hs[i-5:i+1]) - entry
@@ -183,7 +183,7 @@ def _fetch_year(year, prog=None):
                         lock_r = nl; sl = entry - lock_r * rk_s
                 held = ex_bar - i
                 pnl = (ex_r * rk_s * DELTA * lot) - (held * THETA_PER_BAR * lot) - CHARGES
-                S_ex[i] = ex_bar; S_r[i] = ex_r; S_p[i] = pnl
+                S_ex[i] = de; S_r[i] = ex_r; S_p[i] = pnl
                 has_any = True
 
             if has_any:
@@ -304,7 +304,7 @@ def run_batch(year=2026, f_start=1, page=0, prog=None):
     skip_note = f" | Skipped Empty: {skipped_batches}" if skipped_batches else ""
     lines = [
         f"<b>{year} 3m ONLY-EMA | FAST {f_start}-{f_end} x SLOW 1-200</b>",
-        f"<b>Win: 09:20-10:30, 13:30-14:30 | SL(Under ₹1k | 0.05-0.16%) | 1.5R+Step</b>",
+        f"<b>Win: 09:20-10:30, 13:30-14:30 | SL(Under ₹1k | 0.05-0.16%) | 1.5R+Step | 1T/d</b>",
         f"<b>Scanned: {orig_start}-{f_end} ({total_tested} pairs){skip_note}</b>",
         f"<b>₹10k+: {s_idx + 1 if chunk else 0}-{e_idx} of {total_w}</b>",
         "",
