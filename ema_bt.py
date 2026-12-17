@@ -110,17 +110,21 @@ def _fetch_year(year):
         cand_idx = []
         L_ex, L_r, L_p = {}, {}, {}
         S_ex, S_r, S_p = {}, {}, {}
-        for i in range(1, n):
+        for i in range(5, n):
             if not in_win[i]:
                 continue
             de = day_end[i]
             if i >= de:
                 continue
             entry = cs[i]
+            min_rk = entry * 0.0005
+            max_rk = entry * 0.0016
             has_any = False
 
-            rk_l = entry - min(ls[max(0, i-4):i+1])
-            if rk_l > 0:
+            rk_l = entry - min(ls[i-5:i+1])
+            if rk_l >= min_rk:
+                if rk_l > max_rk:
+                    rk_l = max_rk
                 lock_r = -1.0
                 sl = entry - rk_l
                 ex_bar = de
@@ -129,17 +133,24 @@ def _fetch_year(year):
                     if ls[m] <= sl:
                         ex_bar = m; ex_r = lock_r; break
                     fav_r = (hs[m] - entry) / rk_l
+                    nl = lock_r
+                    if fav_r >= 1.5 and 0.5 > nl:
+                        nl = 0.5
                     if fav_r >= 1.0:
-                        nl = float(int(fav_r) - 1)
-                        if nl > lock_r:
-                            lock_r = nl; sl = entry + lock_r * rk_l
+                        step_l = float(int(fav_r) - 1)
+                        if step_l > nl:
+                            nl = step_l
+                    if nl > lock_r:
+                        lock_r = nl; sl = entry + lock_r * rk_l
                 held = ex_bar - i
                 pnl = (ex_r * rk_l * DELTA * lot) - (held * THETA_PER_BAR * lot) - CHARGES
                 L_ex[i] = ex_bar; L_r[i] = ex_r; L_p[i] = pnl
                 has_any = True
 
-            rk_s = max(hs[max(0, i-4):i+1]) - entry
-            if rk_s > 0:
+            rk_s = max(hs[i-5:i+1]) - entry
+            if rk_s >= min_rk:
+                if rk_s > max_rk:
+                    rk_s = max_rk
                 lock_r = -1.0
                 sl = entry + rk_s
                 ex_bar = de
@@ -148,10 +159,15 @@ def _fetch_year(year):
                     if hs[m] >= sl:
                         ex_bar = m; ex_r = lock_r; break
                     fav_r = (entry - ls[m]) / rk_s
+                    nl = lock_r
+                    if fav_r >= 1.5 and 0.5 > nl:
+                        nl = 0.5
                     if fav_r >= 1.0:
-                        nl = float(int(fav_r) - 1)
-                        if nl > lock_r:
-                            lock_r = nl; sl = entry - lock_r * rk_s
+                        step_l = float(int(fav_r) - 1)
+                        if step_l > nl:
+                            nl = step_l
+                    if nl > lock_r:
+                        lock_r = nl; sl = entry - lock_r * rk_s
                 held = ex_bar - i
                 pnl = (ex_r * rk_s * DELTA * lot) - (held * THETA_PER_BAR * lot) - CHARGES
                 S_ex[i] = ex_bar; S_r[i] = ex_r; S_p[i] = pnl
@@ -271,7 +287,7 @@ def run_batch(year=2026, f_start=1, page=0):
     skip_note = f" | Skipped Empty: {skipped_batches}" if skipped_batches else ""
     lines = [
         f"<b>{year} 3m ONLY-EMA | FAST {f_start}-{f_end} x SLOW 1-200</b>",
-        f"<b>Win: 09:20-10:30, 13:30-14:30 | 5C-SL | 1R Step-Trail</b>",
+        f"<b>Win: 09:20-10:30, 13:30-14:30 | SL(<₹1k | 0.05-0.16%) | 1.5R+Step</b>",
         f"<b>Scanned: {orig_start}-{f_end} ({total_tested} pairs){skip_note}</b>",
         f"<b>₹10k+: {s_idx + 1 if chunk else 0}-{e_idx} of {total_w}</b>",
         "",
