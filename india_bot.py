@@ -274,6 +274,9 @@ def _poll_tg_cmds():
                 continue
             m = u.get("message", {})
             if str(m.get("chat", {}).get("id", "")) != cid: continue
+            if (m.get("text") or "").strip().lower().startswith("/auto10yr"):
+                threading.Thread(target=_run_mtf_btn, args=("AUTO10YR", "3m", "NONE", 2026, 0), daemon=True).start()
+                continue
             if (m.get("text") or "").strip().lower().startswith("/port10"):
                 threading.Thread(target=_run_mtf_btn, args=("PORT10", "3m", "NONE", 2025, 0), daemon=True).start()
                 continue

@@ -719,6 +719,9 @@ def _build_signals(mode, loaded):
 
 
 def run_mtf(mode="SWP", ltf="3m", htf="15m", year=2026, page=0, prog=None):
+    if mode == "AUTO10YR":
+        import pa_auto10yr
+        return pa_auto10yr.run_auto_10yr(prog=prog)
     if mode == "PORT10":
         import pa_port10_bt
         return pa_port10_bt.run_portfolio_10(prog=prog)
