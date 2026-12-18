@@ -719,6 +719,9 @@ def _build_signals(mode, loaded):
 
 
 def run_mtf(mode="SWP", ltf="3m", htf="15m", year=2026, page=0, prog=None):
+    if mode == "FULL26":
+        import pa_r23_bt
+        return pa_r23_bt.run_full_2026(page=page, prog=prog)
     if mode == "XC22":
         return run_xcheck_22(page=page, prog=prog)
     if mode == "XC23":

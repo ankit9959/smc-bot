@@ -274,6 +274,9 @@ def _poll_tg_cmds():
                 continue
             m = u.get("message", {})
             if str(m.get("chat", {}).get("id", "")) != cid: continue
+            if (m.get("text") or "").strip().lower().startswith("/full26"):
+                threading.Thread(target=_run_mtf_btn, args=("FULL26", "3m", "NONE", 2026, 0), daemon=True).start()
+                continue
             if (m.get("text") or "").strip().lower().startswith("/mtf22"):
                 threading.Thread(target=_run_mtf_btn, args=("XC22", "3m", "NONE", 2022, 0), daemon=True).start()
                 continue
