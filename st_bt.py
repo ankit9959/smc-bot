@@ -77,13 +77,15 @@ def _fetch_year(year, prog=None):
                 "fromdate": cur.strftime("%Y-%m-%d 09:15"),
                 "todate": nxt.strftime("%Y-%m-%d 15:30"),
             }
-            for _ in range(3):
+            chunk_ok = False
+            for att in range(6):
                 try:
-                    r = requests.post(url, headers=hdr, json=body, proxies=px_d, timeout=15).json()
+                    r = requests.post(url, headers=hdr, json=body, proxies=px_d, timeout=20).json()
                     d_arr = r.get("data") or []
                     if d_arr:
                         for x in d_arr:
                             raw_map[x[0]] = x
+                        chunk_ok = True
                         break
                     last_err = str(r.get("message") or r.get("errorcode") or r)[:80]
                     if "Invalid" in last_err or "Token" in last_err:
@@ -92,12 +94,15 @@ def _fetch_year(year, prog=None):
                         hdr = angel_api._hdr(ak, str(jwt))
                 except Exception as ex:
                     last_err = str(ex)[:80]
-                time.sleep(1.0)
-            time.sleep(0.25)
+                time.sleep(1.5 + att * 0.8)
+            if not chunk_ok:
+                all_ok = False
+                _log(f"MISS {nm} {body['fromdate']}..{body['todate']} | {last_err}")
+            time.sleep(0.6)
             cur = nxt + timedelta(days=1)
 
         rows = [raw_map[k] for k in sorted(raw_map.keys())]
-        if not rows:
+        if not rows or len(days) < 230:
             all_ok = False
         days = set()
         cs, hs, ls, hl2 = [], [], [], []
