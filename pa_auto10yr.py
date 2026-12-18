@@ -49,20 +49,20 @@ def _ui_card(stage, detail, done, total, t_start, kept=None, extra=""):
     sp = _SPIN[_FRAME % len(_SPIN)]
     lines = [
         "╔══════════════════╗",
-        f"  {sp} <b>AUTO 10-YR QUANT ENGINE</b>",
+        f"  {sp} AUTO 10-YR QUANT ENGINE",
         "╚══════════════════╝",
-        f"⚡ <b>Stage:</b> {stage}",
-        f"🧩 <b>Task :</b> {detail} ({done}/{total})",
+        f"⚡ Stage: {stage}",
+        f"🧩 Task : {detail} ({done}/{total})",
         "",
-        f"<code>{bar_3d}</code> <b>{pct:5.1f}%</b>",
+        f"{bar_3d} {pct:5.1f}%",
         f"{g_bar}",
         "",
     ]
     if kept is not None:
-        lines.append(f"💎 <b>Kept :</b> <code>{kept:,}</code> (&gt;₹0)")
+        lines.append(f"💎 Kept : {kept:,} (>₹0)")
     if extra:
-        lines.append(f"📌 <b>Info :</b> {extra}")
-    lines.append(f"⏱ <b>Time :</b> <code>{_fmt_t(el)}</code> | <b>ETA:</b> <code>{_fmt_t(eta)}</code>")
+        lines.append(f"📌 Info : {extra}")
+    lines.append(f"⏱ Time : {_fmt_t(el)} | ETA: {_fmt_t(eta)}")
     return "\n".join(lines)
 
 
@@ -70,7 +70,7 @@ def _audit_older_years(prog=None):
     cols = ["year", "tf", "status", "nifty_audit", "sensex_audit", "seconds"]
     rows = []
     valid_years = []
-    lines = ["<b>STEP 1: ANGEL ONE DATA AUDIT (2017-2021)</b>"]
+    lines = ["STEP 1: ANGEL ONE DATA AUDIT (2017-2021)"]
     t_aud = time.time()
     total = len(AUDIT_YEARS) * len(TFS_DESC)
     step = 0
@@ -106,7 +106,7 @@ def _audit_older_years(prog=None):
             gc.collect()
         if yr_ok:
             valid_years.append(yr)
-        lines.append(f"<b>{yr}</b> ({'PASS' if yr_ok else 'SKIP'}): " + " | ".join(tags))
+        lines.append(f"{yr} ({'PASS' if yr_ok else 'SKIP'}): " + " | ".join(tags))
     pmb._send_tg_csv("audit_2017_2021.csv", cols, rows, caption=f"AUTO10YR Step 1 Audit | Valid older years: {valid_years}")
     return valid_years, lines
 
@@ -271,11 +271,11 @@ def run_auto_10yr(prog=None):
 
     dt = time.time() - t0
     lines = [
-        f"<b>AUTO {len(all_years)}-YEAR PIPELINE COMPLETE!</b>",
-        f"Years: <b>{all_years[0]} → {all_years[-1]}</b> | Time: {dt/60:.1f} min",
-        f"Final survivors: <b>{len(items):,}</b>",
+        f"AUTO {len(all_years)}-YEAR PIPELINE COMPLETE!",
+        f"Years: {all_years[0]} → {all_years[-1]} | Time: {dt/60:.1f} min",
+        f"Final survivors: {len(items):,}",
         "",
     ] + aud_lines + [""]
     for i, x in enumerate(items[:20], 1):
-        lines.append(f"{i}. [{x['round']}] {x['setup']} C:{x['htag']} | {x['slm']} 1:{x['rr']} | {len(all_years)}yr:<b>₹{x.get('_tot',0):+,.0f}</b> MaxDD:₹{x.get('_mdd',0):,.0f}")
+        lines.append(f"{i}. [{x['round']}] {x['setup']} C:{x['htag']} | {x['slm']} 1:{x['rr']} | {len(all_years)}yr:₹{x.get('_tot',0):+,.0f} MaxDD:₹{x.get('_mdd',0):,.0f}")
     return "\n".join(lines), []
