@@ -45,6 +45,51 @@ def send_india_inline(msg, buttons):
     except Exception as e:
         print("India inline err:", e)
 
+def _run_pa_btn(mode, yr, pg):
+    tok = os.environ.get("INDIA_TELEGRAM_TOKEN", "").strip() or ""
+    cid = os.environ.get("TELEGRAM_CHAT_ID", "").strip() or getattr(smc_bot, "TELEGRAM_CHAT_ID", "")
+    mid = None
+    last_t = [0.0]
+    try:
+        r = requests.post(
+            f"https://api.telegram.org/bot{tok}/sendMessage",
+            json={"chat_id": cid, "text": f"⏳ Starting {yr} EMA {f_start}-{min(200, f_start+4)}..."},
+            timeout=10,
+        ).json()
+        mid = r.get("result", {}).get("message_id")
+    except Exception:
+        pass
+
+    def _prog(txt):
+        if not mid:
+            return
+        now_t = time.time()
+        if now_t - last_t[0] < 1.5:
+            return
+        last_t[0] = now_t
+        try:
+            requests.post(
+                f"https://api.telegram.org/bot{tok}/editMessageText",
+                json={"chat_id": cid, "message_id": mid, "text": txt},
+                timeout=8,
+            )
+        except Exception:
+            pass
+
+    try:
+        import pa_smc_bt
+        txt, btns = pa_smc_bt.run_mode(mode, yr, pg, prog=_prog)
+        if mid:
+            try:
+                requests.post(f"https://api.telegram.org/bot{tok}/deleteMessage", json={"chat_id": cid, "message_id": mid}, timeout=5)
+            except Exception:
+                pass
+        send_india_inline(txt, btns)
+    except Exception as ex:
+        send_india_telegram(f"<b>PA BT ERR:</b> {str(ex)[:300]}")
+
+
+
 def _run_eb_btn(yr, f_start, pg):
     tok = os.environ.get("INDIA_TELEGRAM_TOKEN", "").strip() or ""
     cid = os.environ.get("TELEGRAM_CHAT_ID", "").strip() or getattr(smc_bot, "TELEGRAM_CHAT_ID", "")
@@ -165,6 +210,11 @@ def _poll_tg_cmds():
                             send_india_telegram(f"Running {yr} ST P{ps}-{min(200, ps+4)} x M0.1-20.0 (Pg {pg+1})...")
                             threading.Thread(target=_run_sb_btn, args=(yr, ps, pg), daemon=True).start()
                             continue
+                    if data.startswith("pa:"):
+                        parts = data.split(":")
+                        if len(parts) == 4:
+                            threading.Thread(target=_run_pa_btn, args=(parts[1], int(parts[2]), int(parts[3])), daemon=True).start()
+                        return
                     if data.startswith("eb:"):
                         pts = data.split(":")
                         if len(pts) == 4:
@@ -174,6 +224,9 @@ def _poll_tg_cmds():
                 continue
             m = u.get("message", {})
             if str(m.get("chat", {}).get("id", "")) != cid: continue
+            if (m.get("text") or "").strip().lower().startswith("/pa"):
+                threading.Thread(target=_run_pa_btn, args=("SWP", 2026, 0), daemon=True).start()
+                continue
             if str(m.get("text", "")).strip().lower() in ("/st", "st"):
                 send_india_telegram("Running 2026 ST P1-5 x M0.1-20.0 (Pg 1)...")
                 threading.Thread(target=_run_sb_btn, args=(2026, 1, 0), daemon=True).start()
