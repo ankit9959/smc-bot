@@ -102,7 +102,7 @@ def _fetch_year(year, prog=None):
             cur = nxt + timedelta(days=1)
 
         rows = [raw_map[k] for k in sorted(raw_map.keys())]
-        if not rows or len(days) < 230:
+        if not rows:
             all_ok = False
         days = set()
         cs, hs, ls, hl2 = [], [], [], []
@@ -121,6 +121,8 @@ def _fetch_year(year, prog=None):
             ok_time = (560 <= mins <= 630) or (810 <= mins <= 870)
             in_win.append(ok_time and d_s >= yr_prefix)
 
+        if len(days) < 230:
+            all_ok = False
         n = len(rows)
         tr_arr = [0.0] * n
         if n > 0:
