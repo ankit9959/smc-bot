@@ -719,6 +719,8 @@ def _build_signals(mode, loaded):
 
 
 def run_mtf(mode="SWP", ltf="3m", htf="15m", year=2026, page=0, prog=None):
+    if mode == "XC22":
+        return run_xcheck_22(page=page, prog=prog)
     if mode == "XC23":
         return run_xcheck_23(page=page, prog=prog)
     if mode == "XC24":
@@ -1272,4 +1274,64 @@ def run_xcheck_23(page=0, prog=None):
         t4, p23, r23, tr23, wr23, d23, p24, p25, p26, d24, d25, d26, lbl, ht, slm, rr = x
         c_tag = f" C:{ht}" if ht != "NONE" else ""
         lines.append(f"{i}. {lbl}{c_tag} | {slm} 1:{rr} | 23:<b>₹{p23:+,.0f}</b> T:{tr23} WR:{wr23:.0f}% DD:₹{d23:,.0f} | 4yr:₹{t4:+,.0f}")
+    return "\n".join(lines), []
+
+
+_TOP_4_SETUPS = [
+    ("3m", "SWP N20 W2G0.02 W4", "1H:MOM", "LV", 9, 16264, 15633, 21171, 15748,  9794,  8966, 6289,  4250),
+    ("3m", "SWP N15 W2G0.02 W4", "1H:MOM", "LV", 9, 14369, 10277, 17848, 14874, 11717, 18107, 7552,  6924),
+    ("3m", "SWP N15 W2G0.05 A",  "1H:MOM", "LV", 7,  5247,  8219, 22594, 18127,  9465, 13075, 6958, 11762),
+    ("3m", "SWP N15 W2G0.05 C",  "1H:MOM", "LV", 7,  3820,  4473, 18115, 21362,  8400,  7460, 7286,  9511),
+]
+
+def run_xcheck_22(page=0, prog=None):
+    t0 = time.time()
+    _TF_CACHE.clear(); _TF_ORDER_USED.clear()
+    tf_data22, tf_bias22, audit22, raw_aud = {}, {}, [], []
+    need_tfs = ("1D", "1H", "3m")
+    for idx_tf, tf in enumerate(need_tfs):
+        if prog:
+            prog(f"XCHECK 2022: Loading {tf} ({idx_tf+1}/3)\n{_bar(int(100 * idx_tf / 3))}")
+        ld, aud = _fetch_tf(2022, tf, prog=None)
+        tf_data22[tf] = ld
+        tf_bias22[tf] = _compute_htf_bias(ld)
+        n_ok = "MISS:0" if all("MISS:0" in a for a in aud) else "MISS!"
+        n_d = aud[0].split(":")[1].split("|")[0].strip() if aud else "?"
+        audit22.append(f"{tf}:{n_d}({n_ok})")
+        raw_aud.append(f"{tf}: " + " ; ".join(aud))
+        _log(f"XC22 fetched {tf}: {raw_aud[-1]}")
+
+    ld = tf_data22["3m"]
+    sig_dict = dict(_build_signals("SWP", ld))
+    hb = tf_bias22["1H"]
+    aligned_1h_mom = {nm: _align_htf(ld[nm][12], hb[nm][0], hb[nm][1]["MOM"]) for nm, _, _, _ in MARKETS}
+
+    out = []
+    for ltf, bl, htag, slm, rr, p23, p24, p25, p26, d23, d24, d25, d26 in _TOP_4_SETUPS:
+        sm = sig_dict.get(bl)
+        if not sm:
+            out.append((p23+p24+p25+p26, 0.0, 0.0, 0, 0.0, 0.0, p23, p24, p25, p26, d23, d24, d25, d26, f"[{ltf}] {bl}", htag, slm, rr))
+            continue
+        p22, r22, tr22, w22, d22 = _eval_fixed_wr(sm, ld, aligned_1h_mom, slm, rr)
+        wr22 = (100.0 * w22 / tr22) if tr22 else 0.0
+        out.append((p22+p23+p24+p25+p26, p22, r22, tr22, wr22, d22, p23, p24, p25, p26, d23, d24, d25, d26, f"[{ltf}] {bl}", htag, slm, rr))
+
+    for nm, _, _, _ in MARKETS:
+        ld[nm][14].clear()
+
+    dt = time.time() - t0
+    _send_tg_csv(
+        "mtf_2022_xcheck.csv",
+        ["rank", "total_5yr", "profit_2022", "R_2022", "trades_2022", "wr_2022", "dd_2022", "profit_2023", "profit_2024", "profit_2025", "profit_2026", "dd_2023", "dd_2024", "dd_2025", "dd_2026", "setup", "check_htf", "sl_mode", "rr", "audit_2022"],
+        [[i, f"{x[0]:.0f}", f"{x[1]:.0f}", f"{x[2]:.1f}", x[3], f"{x[4]:.1f}%", f"{x[5]:.0f}", f"{x[6]:.0f}", f"{x[7]:.0f}", f"{x[8]:.0f}", f"{x[9]:.0f}", f"{x[10]:.0f}", f"{x[11]:.0f}", f"{x[12]:.0f}", f"{x[13]:.0f}", x[14], x[15], x[16], f"1:{x[17]}", " | ".join(audit22)] for i, x in enumerate(out, 1)],
+        caption="2022 XCHECK (Top 4 4yr Champions) | " + " ".join(audit22),
+    )
+    lines = [
+        "<b>2022 XCHECK (TOP 4 CHAMPIONS)</b>",
+        "22: " + " ".join(audit22) + f" | {dt:.1f}s",
+        "",
+    ]
+    for i, x in enumerate(out, 1):
+        t5, p22, r22, tr22, wr22, d22, p23, p24, p25, p26, d23, d24, d25, d26, lbl, ht, slm, rr = x
+        lines.append(f"{i}. {lbl} C:{ht} | {slm} 1:{rr} | 22:<b>₹{p22:+,.0f}</b> ({r22:+.1f}R, T:{tr22}, WR:{wr22:.1f}%, DD:₹{d22:,.0f}) | 5yr:₹{t5:+,.0f}")
     return "\n".join(lines), []
