@@ -719,6 +719,9 @@ def _build_signals(mode, loaded):
 
 
 def run_mtf(mode="SWP", ltf="3m", htf="15m", year=2026, page=0, prog=None):
+    if mode == "PORT5YR":
+        import pa_port_bt
+        return pa_port_bt.run_portfolio_5yr(prog=prog)
     if mode == "WF5YR":
         import pa_wf_bt
         return pa_wf_bt.run_waterfall_5yr(page=page, prog=prog)
