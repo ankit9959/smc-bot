@@ -53,7 +53,7 @@ def _run_pa_btn(mode, yr, pg):
     try:
         r = requests.post(
             f"https://api.telegram.org/bot{tok}/sendMessage",
-            json={"chat_id": cid, "text": f"⏳ Starting {yr} EMA {f_start}-{min(200, f_start+4)}..."},
+            json={"chat_id": cid, "text": f"⏳ Starting {yr} PA/SMC {mode}..."},
             timeout=10,
         ).json()
         mid = r.get("result", {}).get("message_id")
