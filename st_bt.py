@@ -59,7 +59,10 @@ def _fetch_year(year, prog=None):
         if prog:
             prog(f"Loading {year} 3m: {nm}...")
         raw_map = {}
+        missed_bodies = []
         last_err = ""
+        if nm != "NIFTY 50":
+            time.sleep(2.0)
         cur = start_dt
         est_chunks = max(1, (end_dt - start_dt).days // 20 + 1)
         c_done = 0
@@ -96,10 +99,40 @@ def _fetch_year(year, prog=None):
                     last_err = str(ex)[:80]
                 time.sleep(1.5 + att * 0.8)
             if not chunk_ok:
-                all_ok = False
-                _log(f"MISS {nm} {body['fromdate']}..{body['todate']} | {last_err}")
+                missed_bodies.append(dict(body))
+                _log(f"MISS1 {nm} {body['fromdate']}..{body['todate']} | {last_err}")
             time.sleep(0.6)
             cur = nxt + timedelta(days=1)
+
+        # 2nd-pass recovery for any missed chunk (fresh login + slow retry)
+        still_missed = 0
+        if missed_bodies:
+            _log(f"Retrying {len(missed_bodies)} missed chunks for {nm}...")
+            time.sleep(4.0)
+            rl = angel_api.ensure_login(force=True)
+            jwt = rl[0] if isinstance(rl, (tuple, list)) else (rl if isinstance(rl, str) else getattr(angel_api, "_jwt", jwt))
+            hdr = angel_api._hdr(ak, str(jwt))
+            for mb in missed_bodies:
+                ok2 = False
+                for att in range(5):
+                    try:
+                        r = requests.post(url, headers=hdr, json=mb, proxies=px_d, timeout=25).json()
+                        d_arr = r.get("data") or []
+                        if d_arr:
+                            for x in d_arr:
+                                raw_map[x[0]] = x
+                            ok2 = True
+                            _log(f"RECOVERED {nm} {mb['fromdate']}..{mb['todate']}")
+                            break
+                        last_err = str(r.get("message") or r.get("errorcode") or r)[:80]
+                    except Exception as ex:
+                        last_err = str(ex)[:80]
+                    time.sleep(2.5 + att * 1.0)
+                if not ok2:
+                    still_missed += 1
+                    all_ok = False
+                    _log(f"MISS2 {nm} {mb['fromdate']}..{mb['todate']} | {last_err}")
+                time.sleep(1.0)
 
         rows = [raw_map[k] for k in sorted(raw_map.keys())]
         if not rows:
@@ -263,7 +296,7 @@ def _fetch_year(year, prog=None):
         first_d = d_strs[0] if d_strs else "-"
         last_d = d_strs[-1] if d_strs else "-"
         extra = f" | ERR: {last_err}" if (n == 0 and last_err) else ""
-        audit.append(f"{nm}: {len(days)}d | {n} bars | {first_d}..{last_d}{extra}")
+        audit.append(f"{nm}: {len(days)}d | {n} bars | {first_d}..{last_d} | MISS:{still_missed}{extra}")
         _log(f"Loaded {nm}: {len(days)}d | {n} bars | cand={len(cand_idx)}{extra}")
         loaded[nm] = (cs, hl2, tr_arr, cand_idx, cand_de, has_L, has_S, L_r, L_p, S_r, S_p)
 
