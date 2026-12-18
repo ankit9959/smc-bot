@@ -16,13 +16,33 @@ ALL_TFS = ("3m", "5m", "15m", "30m", "1H", "1D")
 BIAS_KINDS = ("STR", "EMA", "MOM")
 
 
+
+def _swings_bool(hs, ls, sp):
+    n = len(hs)
+    sh = [False] * n
+    sl = [False] * n
+    if n < 2 * sp + 1:
+        return sh, sl
+    for i in range(sp, n - sp):
+        hi = hs[i]; lo = ls[i]
+        ok_h = ok_l = True
+        for k in range(i - sp, i + sp + 1):
+            if k == i: continue
+            if hs[k] >= hi: ok_h = False
+            if ls[k] <= lo: ok_l = False
+            if not ok_h and not ok_l: break
+        if ok_h: sh[i] = True
+        if ok_l: sl[i] = True
+    return sh, sl
+
 def _day_starts_ends(de):
     """Return list of (day_start, day_end) pairs using day_end array."""
     n = len(de)
     days = []
     i = 0
     while i < n:
-        end_i = de[i]
+        end_i = min(int(de[i]), n - 1)
+        if end_i < i: end_i = i
         days.append((i, end_i))
         i = end_i + 1
     return days
@@ -159,7 +179,7 @@ def build_new_signals(mode, loaded):
                 m = loaded[nm]
                 os_, hs, ls, cs = m[2], m[3], m[4], m[5]
                 n = len(cs)
-                sh, sl = pmb._swings(hs, ls, sp)
+                sh, sl = _swings_bool(hs, ls, sp)
                 brks = []
                 last_sh = None
                 last_sl = None
@@ -218,7 +238,7 @@ def build_new_signals(mode, loaded):
                 m = loaded[nm]
                 os_, hs, ls, cs = m[2], m[3], m[4], m[5]
                 n = len(cs)
-                sh, sl = pmb._swings(hs, ls, sp)
+                sh, sl = _swings_bool(hs, ls, sp)
                 leg_ev = []
                 last_sh = None
                 last_sl = None
@@ -532,7 +552,7 @@ def build_new_signals(mode, loaded):
                         m = loaded[nm]
                         os_, hs, ls, cs = m[2], m[3], m[4], m[5]
                         n = len(cs)
-                        sh, sl = pmb._swings(hs, ls, sp)
+                        sh, sl = _swings_bool(hs, ls, sp)
                         last_sh = last_sl = None
                         sigs = []
                         for i in range(max(sp, 2), n):
