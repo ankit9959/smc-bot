@@ -21,11 +21,57 @@ TFS_DESC = ("1D", "1H", "30m", "15m", "5m", "3m")
 LTF_LIST = ("3m", "5m", "15m", "30m", "1H")
 
 
+
+_SPIN = ("🟢", "🔵", "🟣", "🟠")
+_FRAME = 0
+
+def _fmt_t(sec):
+    sec = max(0, int(sec))
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}h {m:02d}m {s:02d}s" if h else f"{m:02d}m {s:02d}s"
+
+def _ui_card(stage, detail, done, total, t_start, kept=None, extra=""):
+    global _FRAME
+    _FRAME += 1
+    pct = 0.0 if total <= 0 else min(100.0, 100.0 * done / total)
+    # 3D bevel bar (12 blocks)
+    n_blk = 12
+    fill = int(round(n_blk * pct / 100.0))
+    bar_3d = "▰" * fill + "▱" * (n_blk - fill)
+    # Colorful gem bar (10 blocks)
+    g_fill = int(pct // 10)
+    gems = ["🟩" if i < 4 else ("🟨" if i < 8 else "🟪") for i in range(10)]
+    g_bar = "".join(gems[i] if i < g_fill else "⬛" for i in range(10))
+    # Elapsed & ETA
+    el = time.time() - t_start
+    eta = (el * (total - done) / done) if done > 0 and done < total else 0.0
+    sp = _SPIN[_FRAME % len(_SPIN)]
+    lines = [
+        "╔══════════════════╗",
+        f"  {sp} <b>AUTO 10-YR QUANT ENGINE</b>",
+        "╚══════════════════╝",
+        f"⚡ <b>Stage:</b> {stage}",
+        f"🧩 <b>Task :</b> {detail} ({done}/{total})",
+        "",
+        f"<code>{bar_3d}</code> <b>{pct:5.1f}%</b>",
+        f"{g_bar}",
+        "",
+    ]
+    if kept is not None:
+        lines.append(f"💎 <b>Kept :</b> <code>{kept:,}</code> (&gt;₹0)")
+    if extra:
+        lines.append(f"📌 <b>Info :</b> {extra}")
+    lines.append(f"⏱ <b>Time :</b> <code>{_fmt_t(el)}</code> | <b>ETA:</b> <code>{_fmt_t(eta)}</code>")
+    return "\n".join(lines)
+
+
 def _audit_older_years(prog=None):
     cols = ["year", "tf", "status", "nifty_audit", "sensex_audit", "seconds"]
     rows = []
     valid_years = []
     lines = ["<b>STEP 1: ANGEL ONE DATA AUDIT (2017-2021)</b>"]
+    t_aud = time.time()
     total = len(AUDIT_YEARS) * len(TFS_DESC)
     step = 0
     for yr in AUDIT_YEARS:
@@ -34,7 +80,7 @@ def _audit_older_years(prog=None):
         for tf in TFS_DESC:
             step += 1
             if prog:
-                prog(f"AUTO10YR AUDIT {yr} {tf} ({step}/{total})\n{pmb._bar(int(100 * step / total))}")
+                prog(_ui_card("STEP 1 • DATA AUDIT", f"{yr} • {tf}", step, total, t_aud))
             t0 = time.time()
             try:
                 pmb._TF_CACHE.clear()
@@ -141,7 +187,7 @@ def _full_19mode_year(year, prog=None):
     tf_data, tf_bias, audits = {}, {}, []
     for i, tf in enumerate(TFS_DESC):
         if prog:
-            prog(f"AUTO10YR FULL {year}: Loading {tf} ({i+1}/{len(TFS_DESC)})")
+            prog(_ui_card(f"STEP 2 • LOAD {year}", f"TF {tf} (MISS:0 check)", i + 1, len(TFS_DESC), t0))
         ld, aud = pmb._fetch_tf(year, tf, prog=None)
         tf_data[tf] = ld
         tf_bias[tf] = pmb._compute_htf_bias(ld)
@@ -164,8 +210,8 @@ def _full_19mode_year(year, prog=None):
                 aligned_list.append((f"{htf}:{bt}", al))
         for mode in r23.ALL_19_MODES:
             step += 1
-            if prog and (step % 3 == 0 or step == 1 or step == total_steps):
-                prog(f"AUTO10YR FULL {year}: [{ltf}] {mode} ({step}/{total_steps})\nKept(>₹0,T>=10): {len(winners):,}\n{pmb._bar(int(100 * step / total_steps))}")
+            if prog and (step % 2 == 0 or step == 1 or step == total_steps):
+                prog(_ui_card(f"STEP 2 • 19-MODE {year}", f"[{ltf}] {mode}", step, total_steps, t0, kept=len(winners)))
             if mode in r23.R1_MODES:
                 rnd = "R1"
                 sig_items = pmb._build_signals(mode, ld)
@@ -209,6 +255,8 @@ def run_auto_10yr(prog=None):
     for yr in all_years[1:]:
         is_last = (yr == all_years[-1])
         filt = None if is_last else 0.0
+        if prog:
+            prog(_ui_card(f"STEP 3 • WATERFALL {yr}", f"{len(done_years)}/{len(all_years)} yrs done", len(done_years), len(all_years), t0, kept=len(items)))
         items, ay = pwf._run_one_year(yr, items, filt, prog=prog)
         done_years.append(yr)
         fname = f"auto10_FINAL_{len(all_years)}yr_{all_years[0]}_{all_years[-1]}.csv" if is_last else f"auto10_thru_{yr}.csv"
