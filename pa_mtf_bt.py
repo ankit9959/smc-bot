@@ -719,6 +719,8 @@ def _build_signals(mode, loaded):
 
 
 def run_mtf(mode="SWP", ltf="3m", htf="15m", year=2026, page=0, prog=None):
+    if mode == "XC23":
+        return run_xcheck_23(page=page, prog=prog)
     if mode == "XC24":
         return run_xcheck_24(page=page, prog=prog)
     mode = mode.upper()
@@ -1191,3 +1193,83 @@ def run_xcheck_24(page=0, prog=None):
         c_tag = f" C:{ht}" if ht != "NONE" else ""
         lines.append(f"{i}. {lbl}{c_tag} | {slm} 1:{rr} | 24:<b>₹{p24:+,.0f}</b> T:{tr24} WR:{wr24:.0f}% DD:₹{d24:,.0f} | 3yr:₹{t3:+,.0f}")
     return "\n".join(lines), None
+
+
+_TOP_3YR = [
+    ("3m", "SWP N40 W2G0.05 C",  "1H:MOM",  "LV", 9,  18898, 16374, 12132,  4437, 4362,  5803),
+    ("3m", "SWP N20 W2G0.02 W4", "1H:MOM",  "LV", 9,  15633, 21171, 15748,  8966, 6289,  4250),
+    ("5m", "CH S15+F3",          "30m:MOM", "1C", 4,  12511, 18933, 12288, 13491, 7998,  8482),
+    ("3m", "SWP N15 W2G0.02 W4", "1H:MOM",  "LV", 9,  10277, 17848, 14874, 18107, 7552,  6924),
+    ("3m", "SWP N15 W2G0.05 A",  "1H:MOM",  "LV", 7,   8219, 22594, 18127, 13075, 6958, 11762),
+    ("3m", "SWP N15 W2G0.05 C",  "1H:MOM",  "LV", 7,   4473, 18115, 21362,  7460, 7286,  9511),
+    ("3m", "ORB 45m RET B0.05",  "1D:MOM",  "2C", 4,   4385, 10944, 13502, 11152, 4466,  4475),
+    ("5m", "CH S15+F3",          "NONE",    "1C", 10,  3047, 26474, 19873, 19843, 9056, 14786),
+    ("3m", "OB BRK I0.25",       "5m:STR",  "LV", 6,   2685, 15367, 15388, 11377, 4949,  2815),
+    ("1H", "CH S2+F5",           "1D:STR",  "2C", 4,   2112, 10485, 10341, 11664, 5598,  7269),
+    ("3m", "SWP N30 W2G0.05 W4", "1H:MOM",  "LV", 9,   1143, 10844, 15259,  7148, 2779,  3942),
+]
+
+def run_xcheck_23(page=0, prog=None):
+    t0 = time.time()
+    by_lm = {}
+    for ltf, bl, htag, slm, rr, p24, p25, p26, d24, d25, d26 in _TOP_3YR:
+        mode = bl.split(" ")[0]
+        if mode == "PDHL": mode = "PDL"
+        by_lm.setdefault((ltf, mode), []).append((bl, htag, slm, rr, p24, p25, p26, d24, d25, d26))
+
+    _TF_CACHE.clear(); _TF_ORDER_USED.clear()
+    tf_data23, tf_bias23, audit23 = {}, {}, []
+    need_tfs = ("1D", "1H", "30m", "5m", "3m")
+    for idx_tf, tf in enumerate(need_tfs):
+        if prog:
+            prog(f"XCHECK 2023: Loading {tf} ({idx_tf+1}/{len(need_tfs)})\n{_bar(int(100 * idx_tf / len(need_tfs)))}")
+        ld, aud = _fetch_tf(2023, tf, prog=None)
+        tf_data23[tf] = ld
+        tf_bias23[tf] = _compute_htf_bias(ld)
+        n_ok = "MISS:0" if all("MISS:0" in a for a in aud) else "MISS!"
+        n_d = aud[0].split(":")[1].split("|")[0].strip() if aud else "?"
+        audit23.append(f"{tf}:{n_d}({n_ok})")
+        _log(f"XC23 fetched {tf}: {audit23[-1]}")
+
+    out = []
+    keys_lm = sorted(by_lm.keys())
+    for s_i, (ltf, mode) in enumerate(keys_lm, 1):
+        if prog:
+            prog(f"XCHECK 2023: {ltf} {mode} ({s_i}/{len(keys_lm)})\n{_bar(int(100 * s_i / len(keys_lm)))}")
+        ld = tf_data23[ltf]
+        sig_dict = dict(_build_signals(mode, ld))
+        aligned_cache = {"NONE": None}
+        for bl, htag, slm, rr, p24, p25, p26, d24, d25, d26 in by_lm[(ltf, mode)]:
+            sm = sig_dict.get(bl)
+            if not sm:
+                continue
+            if htag not in aligned_cache:
+                htf, bt = htag.split(":")
+                hb = tf_bias23[htf]
+                aligned_cache[htag] = {nm: _align_htf(ld[nm][12], hb[nm][0], hb[nm][1][bt]) for nm, _, _, _ in MARKETS}
+            p23, r23, tr23, w23, d23 = _eval_fixed_wr(sm, ld, aligned_cache[htag], slm, rr)
+            wr23 = (100.0 * w23 / tr23) if tr23 else 0.0
+            out.append((p23 + p24 + p25 + p26, p23, r23, tr23, wr23, d23, p24, p25, p26, d24, d25, d26, f"[{ltf}] {bl}", htag, slm, rr))
+        for nm, _, _, _ in MARKETS:
+            ld[nm][14].clear()
+
+    out.sort(key=lambda x: x[1], reverse=True)
+    dt = time.time() - t0
+    _send_tg_csv(
+        "mtf_2023_xcheck.csv",
+        ["rank", "total_4yr", "profit_2023", "R_2023", "trades_2023", "wr_2023", "dd_2023", "profit_2024", "profit_2025", "profit_2026", "dd_2024", "dd_2025", "dd_2026", "setup", "check_htf", "sl_mode", "rr"],
+        [[i, f"{x[0]:.0f}", f"{x[1]:.0f}", f"{x[2]:.1f}", x[3], f"{x[4]:.1f}%", f"{x[5]:.0f}", f"{x[6]:.0f}", f"{x[7]:.0f}", f"{x[8]:.0f}", f"{x[9]:.0f}", f"{x[10]:.0f}", f"{x[11]:.0f}", x[12], x[13], x[14], f"1:{x[15]}"] for i, x in enumerate(out, 1)],
+        caption=f"2023 XCHECK ({len(out)} of 11 3yr winners)",
+    )
+    pos23 = sum(1 for x in out if x[1] > 0)
+    lines = [
+        f"<b>2023 XCHECK (11 3yr WINNERS)</b>",
+        f"4/4 Pos(&gt;0): <b>{pos23}/{len(out)}</b> | {dt:.1f}s",
+        "23: " + " ".join(audit23),
+        "",
+    ]
+    for i, x in enumerate(out, 1):
+        t4, p23, r23, tr23, wr23, d23, p24, p25, p26, d24, d25, d26, lbl, ht, slm, rr = x
+        c_tag = f" C:{ht}" if ht != "NONE" else ""
+        lines.append(f"{i}. {lbl}{c_tag} | {slm} 1:{rr} | 23:<b>₹{p23:+,.0f}</b> T:{tr23} WR:{wr23:.0f}% DD:₹{d23:,.0f} | 4yr:₹{t4:+,.0f}")
+    return "\n".join(lines), []
