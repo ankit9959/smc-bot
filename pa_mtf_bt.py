@@ -1,0 +1,800 @@
+import bisect, time, requests
+from collections import deque
+from datetime import datetime, timedelta, timezone
+import angel_api
+
+IST = timezone(timedelta(hours=5, minutes=30))
+MARKETS = [
+    ("NIFTY 50", "NSE", "99926000", 65),
+    ("SENSEX", "BSE", "99919000", 20),
+]
+PAGE_SIZE = 35
+MIN_PROFIT = 10000.0
+THETA_PER_BAR = 0.09
+CHARGES = 55.0
+DELTA = 0.35
+RRS = tuple(range(1, 11))  # 1:1 .. 1:10 (no trailing)
+SL_MODES = ("LV", "2C", "1C")
+CANDLE_URL = "https://apiconnect.angelone.in/rest/secure/angelbroking/historical/v1/getCandleData"
+
+# 6 official Angel One native intervals (NO 1m)
+TF_ORDER = ("3m", "5m", "15m", "30m", "1H", "1D")
+TF_META = {
+    # (angel_interval, chunk_days, bar_seconds, theta_mult, min_days_expected)
+    "3m":  ("THREE_MINUTE",   20,  180,   1.0,  220),
+    "5m":  ("FIVE_MINUTE",    30,  300,   1.67, 220),
+    "15m": ("FIFTEEN_MINUTE", 60,  900,   5.0,  220),
+    "30m": ("THIRTY_MINUTE",  90,  1800,  10.0, 220),
+    "1H":  ("ONE_HOUR",       120, 3600,  20.0, 220),
+    "1D":  ("ONE_DAY",        365, 86400, 125.0, 220),
+}
+LTF_LIST = ("3m", "5m", "15m", "30m", "1H")
+HTF_LIST = ("NONE", "5m", "15m", "30m", "1H", "1D")
+TF_RANK = {t: i for i, t in enumerate(TF_ORDER)}
+
+MODES = ("SWP", "FVG", "OB", "BOS", "CH", "ORB", "PDL")
+MODE_TITLES = {
+    "SWP": "Liquidity Sweep (+ FVG)",
+    "FVG": "Fair Value Gap (Retest/Cont)",
+    "OB":  "Order Block (Retest/Break)",
+    "BOS": "Break of Structure (+ OB)",
+    "CH":  "CHoCH (+ FVG/OB)",
+    "ORB": "Opening Range Breakout",
+    "PDL": "Prev Day High/Low (PDH/PDL)",
+}
+BIAS_TYPES = ("STR", "EMA", "MOM")
+
+# Bounded LRU-ish cache for Render 512MB RAM safety: keep up to 4 (year, tf) entries
+_TF_CACHE = {}
+_TF_ORDER_USED = []
+
+
+def _log(msg):
+    print(f"[pa_mtf] {msg}", flush=True)
+
+
+def _bar(pct):
+    pct = max(0, min(100, int(pct)))
+    fill = pct // 10
+    return ("#" * fill) + ("-" * (10 - fill)) + f" {pct}%"
+
+
+def _parse_ts_sec(ts_str):
+    # Angel One format: "2026-01-05T09:15:00+05:30" or "2026-01-05 09:15"
+    y = int(ts_str[0:4])
+    mo = int(ts_str[5:7])
+    d = int(ts_str[8:10])
+    if len(ts_str) >= 16 and ts_str[10] in ("T", " "):
+        hh = int(ts_str[11:13])
+        mm = int(ts_str[14:16])
+    else:
+        hh, mm = 0, 0
+    return int(datetime(y, mo, d, hh, mm, tzinfo=IST).timestamp())
+
+
+def _cache_put(year, tf, val):
+    key = (year, tf)
+    if key in _TF_CACHE:
+        _TF_CACHE[key] = val
+        if key in _TF_ORDER_USED:
+            _TF_ORDER_USED.remove(key)
+        _TF_ORDER_USED.append(key)
+        return
+    # Always keep 1D (tiny) and cap total heavy intraday TFs to 4
+    while len(_TF_ORDER_USED) >= 4:
+        old_k = _TF_ORDER_USED.pop(0)
+        _TF_CACHE.pop(old_k, None)
+    _TF_CACHE[key] = val
+    _TF_ORDER_USED.append(key)
+
+
+def _fetch_tf(year, tf, prog=None):
+    key = (year, tf)
+    if key in _TF_CACHE:
+        return _TF_CACHE[key]
+
+    import os
+    interval, chunk_days, bar_sec, theta_mult, min_days = TF_META[tf]
+    # Extra warmup for HTF EMA20 / Swings
+    warm_days = 90 if tf == "1D" else 20
+    start_dt = datetime(year - 1, 12, 15, 9, 15, tzinfo=IST) - timedelta(days=warm_days - 17)
+    now_ist = datetime.now(IST)
+    end_dt = min(datetime(year, 12, 31, 15, 30, tzinfo=IST), now_ist)
+    yr_prefix = f"{year}-01-01"
+
+    ak = os.environ.get("ANGEL_API_KEY", "").strip()
+    px_str = os.environ.get("STATIC_PROXY_URL", "").strip()
+    px_d = {"http": px_str, "https": px_str} if px_str else None
+    url = getattr(angel_api, "CANDLE_URL", CANDLE_URL)
+
+    rl = angel_api.ensure_login(force=True)
+    jwt = rl[0] if isinstance(rl, (tuple, list)) else (rl if isinstance(rl, str) else getattr(angel_api, "_jwt", ""))
+    hdr = angel_api._hdr(ak, str(jwt or ""))
+
+    loaded = {}
+    audit = []
+    all_ok = True
+    for nm, exch, tok, lot in MARKETS:
+        _log(f"Loading {year} {tf} {nm} ({interval})...")
+        if prog:
+            prog(f"Loading {year} {tf}: {nm}...")
+        raw_map = {}
+        missed_bodies = []
+        last_err = ""
+        if nm != "NIFTY 50":
+            time.sleep(2.0)
+        cur = start_dt
+        est_chunks = max(1, (end_dt - start_dt).days // chunk_days + 1)
+        c_done = 0
+        while cur < end_dt:
+            nxt = min(cur + timedelta(days=chunk_days), end_dt)
+            c_done += 1
+            if prog:
+                m_base = 0 if nm == "NIFTY 50" else 50
+                pct = m_base + int(50 * min(c_done, est_chunks) / est_chunks)
+                prog(f"Loading {year} {tf}: {nm}\n{_bar(pct)} ({c_done}/{est_chunks})")
+            body = {
+                "exchange": exch,
+                "symboltoken": tok,
+                "interval": interval,
+                "fromdate": cur.strftime("%Y-%m-%d 09:15"),
+                "todate": nxt.strftime("%Y-%m-%d 15:30"),
+            }
+            chunk_ok = False
+            for att in range(6):
+                try:
+                    r = requests.post(url, headers=hdr, json=body, proxies=px_d, timeout=22).json()
+                    d_arr = r.get("data") or []
+                    if d_arr:
+                        for x in d_arr:
+                            raw_map[x[0]] = x
+                        chunk_ok = True
+                        break
+                    last_err = str(r.get("message") or r.get("errorcode") or r)[:80]
+                    if "Invalid" in last_err or "Token" in last_err:
+                        rl2 = angel_api.ensure_login(force=True)
+                        jwt = rl2[0] if isinstance(rl2, (tuple, list)) else (rl2 if isinstance(rl2, str) else getattr(angel_api, "_jwt", jwt))
+                        hdr = angel_api._hdr(ak, str(jwt))
+                except Exception as ex:
+                    last_err = str(ex)[:80]
+                time.sleep(1.5 + att * 0.8)
+            if not chunk_ok:
+                missed_bodies.append(dict(body))
+                _log(f"MISS1 {tf} {nm} {body['fromdate']}..{body['todate']} | {last_err}")
+            time.sleep(0.55)
+            cur = nxt + timedelta(days=1)
+
+        still_missed = 0
+        if missed_bodies:
+            _log(f"Retrying {len(missed_bodies)} missed {tf} chunks for {nm}...")
+            time.sleep(4.0)
+            rl3 = angel_api.ensure_login(force=True)
+            jwt = rl3[0] if isinstance(rl3, (tuple, list)) else (rl3 if isinstance(rl3, str) else getattr(angel_api, "_jwt", jwt))
+            hdr = angel_api._hdr(ak, str(jwt))
+            for mb in missed_bodies:
+                ok2 = False
+                for att in range(5):
+                    try:
+                        r = requests.post(url, headers=hdr, json=mb, proxies=px_d, timeout=25).json()
+                        d_arr = r.get("data") or []
+                        if d_arr:
+                            for x in d_arr:
+                                raw_map[x[0]] = x
+                            ok2 = True
+                            _log(f"RECOVERED {tf} {nm} {mb['fromdate']}..{mb['todate']}")
+                            break
+                        last_err = str(r.get("message") or r.get("errorcode") or r)[:80]
+                    except Exception as ex:
+                        last_err = str(ex)[:80]
+                    time.sleep(2.5 + att * 1.0)
+                if not ok2:
+                    still_missed += 1
+                    all_ok = False
+                    _log(f"MISS2 {tf} {nm} {mb['fromdate']}..{mb['todate']} | {last_err}")
+                time.sleep(1.0)
+
+        rows = [raw_map[k] for k in sorted(raw_map.keys())]
+        if not rows:
+            all_ok = False
+        days = set()
+        os_, hs, ls, cs, mins_a, ts_open = [], [], [], [], [], []
+        d_strs = [r[0][:10] for r in rows]
+        in_win = []
+        for idx, r in enumerate(rows):
+            d_s = d_strs[idx]
+            days.add(d_s)
+            os_.append(float(r[1]))
+            hs.append(float(r[2]))
+            ls.append(float(r[3]))
+            cs.append(float(r[4]))
+            t_sec = _parse_ts_sec(r[0])
+            ts_open.append(t_sec)
+            if tf == "1D":
+                mm = 930
+                ok_time = False
+            else:
+                mm = int(r[0][11:13]) * 60 + int(r[0][14:16])
+                ok_time = (560 <= mm <= 630) or (810 <= mm <= 870)
+            mins_a.append(mm)
+            in_win.append(ok_time and d_s >= yr_prefix)
+
+        n = len(rows)
+        if len(days) < min_days:
+            all_ok = False
+        day_start = [0] * n
+        day_end = [0] * n
+        pdh = [0.0] * n
+        pdl = [0.0] * n
+        prev_h = 0.0
+        prev_l = 0.0
+        i = 0
+        while i < n:
+            k = i
+            cur_d = d_strs[i]
+            dh = hs[i]
+            dl = ls[i]
+            while k + 1 < n and d_strs[k + 1] == cur_d:
+                k += 1
+                if hs[k] > dh: dh = hs[k]
+                if ls[k] < dl: dl = ls[k]
+            for m in range(i, k + 1):
+                day_start[m] = i
+                day_end[m] = k
+                pdh[m] = prev_h
+                pdl[m] = prev_l
+            prev_h = dh
+            prev_l = dl
+            i = k + 1
+
+        # Exact completion timestamps for zero-lookahead HTF lookup
+        if tf == "1D":
+            ts_close = [t + 86399 for t in ts_open]  # completed after end of day
+        else:
+            ts_close = [t + bar_sec for t in ts_open]
+
+        first_d = d_strs[0] if d_strs else "-"
+        last_d = d_strs[-1] if d_strs else "-"
+        extra = f" | ERR: {last_err}" if (n == 0 and last_err) else ""
+        audit.append(f"{tf} {nm}: {len(days)}d | {n}b | {first_d}..{last_d} | MISS:{still_missed}{extra}")
+        _log(f"Loaded {tf} {nm}: {len(days)}d | {n}b | MISS:{still_missed}{extra}")
+        loaded[nm] = (lot, theta_mult, os_, hs, ls, cs, mins_a, day_start, day_end, in_win, pdh, pdl, ts_open, ts_close, {})
+
+    val = (loaded, audit)
+    if all_ok:
+        _cache_put(year, tf, val)
+    return val
+
+
+def _swings(hs, ls, span):
+    n = len(hs)
+    sh, sl = [], []
+    if n < 2 * span + 1:
+        return sh, sl
+    for p in range(span, n - span):
+        ph, pl = hs[p], ls[p]
+        ok_h = True
+        ok_l = True
+        for k in range(p - span, p + span + 1):
+            if k == p:
+                continue
+            if hs[k] >= ph: ok_h = False
+            if ls[k] <= pl: ok_l = False
+            if not (ok_h or ok_l): break
+        if ok_h: sh.append((p + span, ph))
+        if ok_l: sl.append((p + span, pl))
+    return sh, sl
+
+
+def _compute_htf_bias(htf_loaded):
+    """Precompute STR (swing BOS/CHoCH), EMA (close vs EMA20), and MOM (candle color) per HTF bar."""
+    out = {}
+    for nm, _, _, _ in MARKETS:
+        mkt = htf_loaded[nm]
+        os_, hs, ls, cs, ts_close = mkt[2], mkt[3], mkt[4], mkt[5], mkt[13]
+        n = len(cs)
+        # MOM: candle color
+        mom = [1 if cs[i] > os_[i] else (-1 if cs[i] < os_[i] else 0) for i in range(n)]
+        # EMA20
+        ema_b = [0] * n
+        if n > 0:
+            k = 2.0 / 21.0
+            e = cs[0]
+            for i in range(n):
+                e = cs[i] * k + e * (1.0 - k)
+                ema_b[i] = 1 if cs[i] > e else (-1 if cs[i] < e else 0)
+        # STR: confirmed swing trend (span=2 on HTF)
+        sh, sl = _swings(hs, ls, 2)
+        ih = il = 0
+        last_sh = last_sl = None
+        sh_b = sl_b = False
+        tr = 0
+        str_b = [0] * n
+        for i in range(n):
+            while ih < len(sh) and sh[ih][0] <= i:
+                last_sh = sh[ih][1]; sh_b = False; ih += 1
+            while il < len(sl) and sl[il][0] <= i:
+                last_sl = sl[il][1]; sl_b = False; il += 1
+            if last_sh is not None and not sh_b and cs[i] > last_sh:
+                sh_b = True; tr = 1
+            elif last_sl is not None and not sl_b and cs[i] < last_sl:
+                sl_b = True; tr = -1
+            str_b[i] = tr
+        out[nm] = (ts_close, {"STR": str_b, "EMA": ema_b, "MOM": mom})
+    return out
+
+
+def _align_htf(ltf_ts_open, htf_ts_close, htf_arr):
+    """For each LTF bar, return value from latest COMPLETED HTF bar (htf_close <= ltf_open)."""
+    res = [0] * len(ltf_ts_open)
+    for i, t in enumerate(ltf_ts_open):
+        idx = bisect.bisect_right(htf_ts_close, t) - 1
+        if idx >= 0:
+            res[i] = htf_arr[idx]
+    return res
+
+
+def _sim_rr(entry, sl_raw, is_long, i, de, cs, hs, ls, lot, theta_mult):
+    min_rk = entry * 0.0005
+    max_rk = entry * 0.0016
+    rk = (entry - sl_raw) if is_long else (sl_raw - entry)
+    if rk < min_rk:
+        return None
+    if rk > max_rk:
+        rk = max_rk
+    sl = (entry - rk) if is_long else (entry + rk)
+    n_rr = len(RRS)
+    eod_r = ((cs[de] - entry) / rk) if is_long else ((entry - cs[de]) / rk)
+    eod_held = de - i
+    tgts = [(entry + rr * rk) if is_long else (entry - rr * rk) for rr in RRS]
+    done = [False] * n_rr
+    ex_rs = [eod_r] * n_rr
+    ex_bs = [eod_held] * n_rr
+    rem = n_rr
+    if is_long:
+        for m in range(i + 1, de + 1):
+            if ls[m] <= sl:
+                hm = m - i
+                for ri in range(n_rr):
+                    if not done[ri]:
+                        ex_rs[ri] = -1.0; ex_bs[ri] = hm
+                break
+            h_m = hs[m]
+            for ri in range(n_rr):
+                if not done[ri] and h_m >= tgts[ri]:
+                    done[ri] = True; ex_rs[ri] = float(RRS[ri]); ex_bs[ri] = m - i; rem -= 1
+            if rem == 0: break
+    else:
+        for m in range(i + 1, de + 1):
+            if hs[m] >= sl:
+                hm = m - i
+                for ri in range(n_rr):
+                    if not done[ri]:
+                        ex_rs[ri] = -1.0; ex_bs[ri] = hm
+                break
+            l_m = ls[m]
+            for ri in range(n_rr):
+                if not done[ri] and l_m <= tgts[ri]:
+                    done[ri] = True; ex_rs[ri] = float(RRS[ri]); ex_bs[ri] = m - i; rem -= 1
+            if rem == 0: break
+    scale = rk * DELTA * lot
+    t_lot = THETA_PER_BAR * theta_mult * lot
+    ex_ps = [ex_rs[ri] * scale - ex_bs[ri] * t_lot - CHARGES for ri in range(n_rr)]
+    return ex_rs, ex_ps
+
+
+def _get_sim(mkt, is_long, entry_i, lv_price, sl_i):
+    lot, theta_mult, _, hs, ls, cs, _, _, day_end, _, _, _, _, _, sim_cache = mkt
+    de = day_end[entry_i]
+    if entry_i >= de:
+        return None
+    if sl_i == 0:
+        sl_raw = lv_price
+        key = (is_long, entry_i, 0, round(lv_price, 2))
+    elif sl_i == 1:
+        if entry_i < 1: return None
+        sl_raw = (ls[entry_i - 1] if ls[entry_i - 1] < ls[entry_i] else ls[entry_i]) if is_long else (hs[entry_i - 1] if hs[entry_i - 1] > hs[entry_i] else hs[entry_i])
+        key = (is_long, entry_i, 1, 0.0)
+    else:
+        sl_raw = ls[entry_i] if is_long else hs[entry_i]
+        key = (is_long, entry_i, 2, 0.0)
+    if key in sim_cache:
+        return sim_cache[key]
+    out = _sim_rr(cs[entry_i], sl_raw, is_long, entry_i, de, cs, hs, ls, lot, theta_mult)
+    sim_cache[key] = out
+    return out
+
+
+def _eval_signals(label, sigs_map, loaded, winners, htf_tag="NONE", aligned_bias=None):
+    if not any(sigs_map.values()):
+        return 0
+    n_rr = len(RRS)
+    best_tot = -1e18
+    best_sl_i = best_rr_i = best_tr = 0
+    best_r = 0.0
+    best_sims = {}
+
+    for sl_i in range(len(SL_MODES)):
+        t_sums = [0.0] * n_rr
+        r_sums = [0.0] * n_rr
+        tr_cnt = 0
+        taken_sims = {}
+        for nm, _, _, _ in MARKETS:
+            raw_sigs = sigs_map.get(nm)
+            if not raw_sigs:
+                continue
+            mkt = loaded[nm]
+            day_end = mkt[8]
+            bias_arr = aligned_bias[nm] if aligned_bias is not None else None
+            busy = -1
+            tk = []
+            for entry_i, is_l, lv_p in raw_sigs:
+                if entry_i <= busy:
+                    continue
+                if bias_arr is not None:
+                    b = bias_arr[entry_i]
+                    if is_l and b != 1: continue
+                    if (not is_l) and b != -1: continue
+                sim = _get_sim(mkt, is_l, entry_i, lv_p, sl_i)
+                if sim is None:
+                    continue
+                busy = day_end[entry_i]
+                tr_cnt += 1
+                rs, ps = sim
+                tk.append(ps)
+                for ri in range(n_rr):
+                    t_sums[ri] += ps[ri]
+                    r_sums[ri] += rs[ri]
+            taken_sims[nm] = tk
+        if tr_cnt == 0:
+            continue
+        for ri in range(n_rr):
+            if t_sums[ri] > best_tot:
+                best_tot = t_sums[ri]
+                best_sl_i = sl_i
+                best_rr_i = ri
+                best_r = r_sums[ri]
+                best_tr = tr_cnt
+                best_sims = taken_sims
+
+    if best_tot >= MIN_PROFIT:
+        dd_all = 0.0
+        for tk in best_sims.values():
+            eq = pk = dd = 0.0
+            for ps in tk:
+                eq += ps[best_rr_i]
+                if eq > pk: pk = eq
+                elif pk - eq > dd: dd = pk - eq
+            dd_all += dd
+        winners.append((best_tot, best_r, best_tr, dd_all, label, htf_tag, SL_MODES[best_sl_i], RRS[best_rr_i]))
+    return 1
+
+
+def _build_signals(mode, loaded):
+    """Build list of (label, sigs_map) for the requested clean SMC/PA mode."""
+    items = []
+    if mode == "SWP":
+        lbs = (5, 8, 10, 12, 15, 20, 30, 40, 60)
+        fvg_ws = (0, 2, 3, 5)
+        fvg_gs = (0.0, 0.0002, 0.0005)
+        rejs = ("A", "C", "W4", "W5")
+        fvg_map, wk_map = {}, {}
+        for nm, _, _, _ in MARKETS:
+            m = loaded[nm]
+            os_, hs, ls, cs = m[2], m[3], m[4], m[5]
+            n = len(cs)
+            bf = [0.0]*n; sf = [0.0]*n; bw = [0.0]*n; sw = [0.0]*n; ig = [False]*n; ir = [False]*n
+            for i in range(n):
+                if i >= 2:
+                    if ls[i] > hs[i - 2]: bf[i] = (ls[i] - hs[i - 2]) / cs[i]
+                    if hs[i] < ls[i - 2]: sf[i] = (ls[i - 2] - hs[i]) / cs[i]
+                rng = hs[i] - ls[i]
+                ig[i] = cs[i] > os_[i]; ir[i] = cs[i] < os_[i]
+                if rng > 0.0:
+                    bw[i] = (min(os_[i], cs[i]) - ls[i]) / rng
+                    sw[i] = (hs[i] - max(os_[i], cs[i])) / rng
+            fvg_map[nm] = (bf, sf); wk_map[nm] = (bw, sw, ig, ir)
+        for lb in lbs:
+            ev_map = {}
+            for nm, _, _, _ in MARKETS:
+                m = loaded[nm]
+                hs, ls, cs = m[3], m[4], m[5]
+                bw, sw, ig, ir = wk_map[nm]
+                dq_min, dq_max = deque(), deque()
+                bev, sev = [], []
+                for j in range(len(cs)):
+                    if j >= lb:
+                        p_min = ls[dq_min[0]]; p_max = hs[dq_max[0]]
+                        if ls[j] < p_min and cs[j] > p_min:
+                            rm = 1 | (2 if ig[j] else 0) | (4 if bw[j] >= 0.40 else 0) | (8 if bw[j] >= 0.50 else 0)
+                            bev.append((j, ls[j], rm))
+                        if hs[j] > p_max and cs[j] < p_max:
+                            rm = 1 | (2 if ir[j] else 0) | (4 if sw[j] >= 0.40 else 0) | (8 if sw[j] >= 0.50 else 0)
+                            sev.append((j, hs[j], rm))
+                    cut = j - lb + 1
+                    while dq_min and dq_min[0] < cut: dq_min.popleft()
+                    while dq_min and ls[dq_min[-1]] >= ls[j]: dq_min.pop()
+                    dq_min.append(j)
+                    while dq_max and dq_max[0] < cut: dq_max.popleft()
+                    while dq_max and hs[dq_max[-1]] <= hs[j]: dq_max.pop()
+                    dq_max.append(j)
+                ev_map[nm] = (bev, sev)
+            for r_i, rc in enumerate(rejs):
+                rb = 1 << r_i
+                for w in fvg_ws:
+                    for g in ((0.0,) if w == 0 else fvg_gs):
+                        sm = {}
+                        for nm, _, _, _ in MARKETS:
+                            de, iw = loaded[nm][8], loaded[nm][9]
+                            bf, sf = fvg_map[nm]; bev, sev = ev_map[nm]
+                            sigs = []
+                            if w == 0:
+                                for j, sp, rm in bev:
+                                    if (rm & rb) and iw[j] and j < de[j]: sigs.append((j, True, sp))
+                                for j, sp, rm in sev:
+                                    if (rm & rb) and iw[j] and j < de[j]: sigs.append((j, False, sp))
+                            else:
+                                for j, sp, rm in bev:
+                                    if not (rm & rb): continue
+                                    for k in range(j, min(de[j] - 1, j + w) + 1):
+                                        if bf[k] >= g and iw[k]: sigs.append((k, True, sp)); break
+                                for j, sp, rm in sev:
+                                    if not (rm & rb): continue
+                                    for k in range(j, min(de[j] - 1, j + w) + 1):
+                                        if sf[k] >= g and iw[k]: sigs.append((k, False, sp)); break
+                            if sigs: sigs.sort(key=lambda x: x[0])
+                            sm[nm] = sigs
+                        lbl = f"SWP N{lb} {'NOFVG' if w == 0 else f'W{w}G{g*100:.2f}'} {rc}"
+                        items.append((lbl, sm))
+
+    elif mode == "FVG":
+        for g in (0.0001, 0.0002, 0.0003, 0.0005, 0.0008, 0.0010, 0.0015):
+            for em in ("CONT", "RET"):
+                for wt in ((0,) if em == "CONT" else (3, 5, 8, 12, 20)):
+                    sm = {}
+                    for nm, _, _, _ in MARKETS:
+                        m = loaded[nm]
+                        hs, ls, cs, de, iw = m[3], m[4], m[5], m[8], m[9]
+                        sigs = []
+                        for i in range(2, len(cs)):
+                            c_i = cs[i]
+                            if ls[i] > hs[i - 2] and (ls[i] - hs[i - 2]) / c_i >= g:
+                                if em == "CONT":
+                                    if iw[i] and i < de[i]: sigs.append((i, True, ls[i - 1]))
+                                else:
+                                    zhi, zlo = ls[i], hs[i - 2]
+                                    for k in range(i + 1, min(de[i] - 1, i + wt) + 1):
+                                        if ls[k] <= zhi and cs[k] >= zlo:
+                                            if iw[k]: sigs.append((k, True, zlo))
+                                            break
+                            elif hs[i] < ls[i - 2] and (ls[i - 2] - hs[i]) / c_i >= g:
+                                if em == "CONT":
+                                    if iw[i] and i < de[i]: sigs.append((i, False, hs[i - 1]))
+                                else:
+                                    zlo, zhi = hs[i], ls[i - 2]
+                                    for k in range(i + 1, min(de[i] - 1, i + wt) + 1):
+                                        if hs[k] >= zlo and cs[k] <= zhi:
+                                            if iw[k]: sigs.append((k, False, zhi))
+                                            break
+                        if sigs: sigs.sort(key=lambda x: x[0])
+                        sm[nm] = sigs
+                    items.append((f"FVG {em} G{g*100:.2f}" + ("" if em == "CONT" else f" W{wt}"), sm))
+
+    elif mode == "OB":
+        for imp in (0.0008, 0.0010, 0.0015, 0.0020, 0.0025, 0.0030):
+            for em in ("RET", "BRK"):
+                for wt in ((0,) if em == "BRK" else (5, 10, 15, 25, 40)):
+                    sm = {}
+                    for nm, _, _, _ in MARKETS:
+                        m = loaded[nm]
+                        os_, hs, ls, cs, de, iw = m[2], m[3], m[4], m[5], m[8], m[9]
+                        sigs = []
+                        for i in range(1, len(cs)):
+                            bm = (cs[i] - os_[i]) / cs[i]
+                            if bm >= imp and cs[i - 1] < os_[i - 1]:
+                                lo, hi = ls[i - 1], hs[i - 1]
+                                if em == "BRK":
+                                    if iw[i] and i < de[i]: sigs.append((i, True, lo))
+                                else:
+                                    for k in range(i + 1, min(de[i] - 1, i + wt) + 1):
+                                        if ls[k] <= hi and cs[k] >= lo:
+                                            if iw[k]: sigs.append((k, True, lo))
+                                            break
+                            elif bm <= -imp and cs[i - 1] > os_[i - 1]:
+                                lo, hi = ls[i - 1], hs[i - 1]
+                                if em == "BRK":
+                                    if iw[i] and i < de[i]: sigs.append((i, False, hi))
+                                else:
+                                    for k in range(i + 1, min(de[i] - 1, i + wt) + 1):
+                                        if hs[k] >= lo and cs[k] <= hi:
+                                            if iw[k]: sigs.append((k, False, hi))
+                                            break
+                        if sigs: sigs.sort(key=lambda x: x[0])
+                        sm[nm] = sigs
+                    items.append((f"OB {em} I{imp*100:.2f}" + ("" if em == "BRK" else f" W{wt}"), sm))
+
+    elif mode in ("BOS", "CH"):
+        fvg_opts = (0, 3, 5) if mode == "CH" else (0,)
+        for span in (2, 3, 4, 5, 6, 8, 10, 12, 15):
+            raw_map = {}
+            for nm, _, _, _ in MARKETS:
+                m = loaded[nm]
+                hs, ls, cs = m[3], m[4], m[5]
+                sh, sl = _swings(hs, ls, span)
+                ih = il = tr = 0; lsh = lsl = None; shb = slb = False; evs = []
+                for i in range(len(cs)):
+                    while ih < len(sh) and sh[ih][0] <= i: lsh = sh[ih][1]; shb = False; ih += 1
+                    while il < len(sl) and sl[il][0] <= i: lsl = sl[il][1]; slb = False; il += 1
+                    if lsh is not None and not shb and cs[i] > lsh:
+                        shb = True
+                        if (mode == "BOS" and tr >= 0) or (mode == "CH" and tr == -1):
+                            evs.append((i, True, lsl if lsl is not None else ls[i]))
+                        tr = 1
+                    elif lsl is not None and not slb and cs[i] < lsl:
+                        slb = True
+                        if (mode == "BOS" and tr <= 0) or (mode == "CH" and tr == 1):
+                            evs.append((i, False, lsh if lsh is not None else hs[i]))
+                        tr = -1
+                raw_map[nm] = evs
+            for fw in fvg_opts:
+                for uob in (False, True):
+                    sm = {}
+                    for nm, _, _, _ in MARKETS:
+                        m = loaded[nm]
+                        os_, hs, ls, cs, de, iw = m[2], m[3], m[4], m[5], m[8], m[9]
+                        sigs = []
+                        for i, isl, lvp in raw_map[nm]:
+                            if i >= de[i]: continue
+                            if uob:
+                                obi = i - 1
+                                for bk in range(i - 1, max(0, i - 6), -1):
+                                    if (isl and cs[bk] < os_[bk]) or ((not isl) and cs[bk] > os_[bk]):
+                                        obi = bk; break
+                                lvp = ls[obi] if isl else hs[obi]
+                            if fw == 0:
+                                if iw[i]: sigs.append((i, isl, lvp))
+                            else:
+                                for k in range(i, min(de[i] - 1, i + fw) + 1):
+                                    okf = (k >= 2 and ls[k] > hs[k - 2]) if isl else (k >= 2 and hs[k] < ls[k - 2])
+                                    if okf and iw[k]: sigs.append((k, isl, lvp)); break
+                        if sigs: sigs.sort(key=lambda x: x[0])
+                        sm[nm] = sigs
+                    items.append((f"{mode} S{span}" + ("+OB" if uob else "") + ("" if fw == 0 else f"+F{fw}"), sm))
+
+    elif mode == "ORB":
+        for em in (570, 585, 600, 615):
+            for om in ("BRK", "RET"):
+                for buf in (0.0, 0.0002, 0.0005):
+                    sm = {}
+                    for nm, _, _, _ in MARKETS:
+                        m = loaded[nm]
+                        hs, ls, cs, mins_a, ds_a, de_a, iw = m[3], m[4], m[5], m[6], m[7], m[8], m[9]
+                        sigs = []; i = 0; n = len(cs)
+                        while i < n:
+                            ds, de = ds_a[i], de_a[i]
+                            rh, rl = -1e18, 1e18
+                            for k in range(ds, de + 1):
+                                if mins_a[k] < em:
+                                    if hs[k] > rh: rh = hs[k]
+                                    if ls[k] < rl: rl = ls[k]
+                            if rh > rl and rh > 0:
+                                bd = 0
+                                for k in range(ds, de):
+                                    if mins_a[k] < em: continue
+                                    if bd == 0:
+                                        if cs[k] > rh * (1.0 + buf):
+                                            if om == "BRK" and iw[k]: sigs.append((k, True, rl)); break
+                                            bd = 1
+                                        elif cs[k] < rl * (1.0 - buf):
+                                            if om == "BRK" and iw[k]: sigs.append((k, False, rh)); break
+                                            bd = -1
+                                    else:
+                                        if bd == 1 and ls[k] <= rh and cs[k] >= rh:
+                                            if iw[k]: sigs.append((k, True, ls[k])); break
+                                        elif bd == -1 and hs[k] >= rl and cs[k] <= rl:
+                                            if iw[k]: sigs.append((k, False, hs[k])); break
+                            i = de + 1
+                        sm[nm] = sigs
+                    items.append((f"ORB {em-555}m {om} B{buf*100:.2f}", sm))
+
+    else:  # PDL
+        for pm in ("BRK", "REJ"):
+            for buf in (0.0, 0.0002, 0.0005, 0.0008):
+                sm = {}
+                for nm, _, _, _ in MARKETS:
+                    m = loaded[nm]
+                    hs, ls, cs, de, iw, pdh, pdl = m[3], m[4], m[5], m[8], m[9], m[10], m[11]
+                    sigs = []
+                    for i in range(1, len(cs)):
+                        ph, pl = pdh[i], pdl[i]
+                        if ph <= 0 or pl <= 0 or not iw[i] or i >= de[i]: continue
+                        if pm == "BRK":
+                            if cs[i - 1] <= ph * (1.0 + buf) and cs[i] > ph * (1.0 + buf): sigs.append((i, True, ls[i]))
+                            elif cs[i - 1] >= pl * (1.0 - buf) and cs[i] < pl * (1.0 - buf): sigs.append((i, False, hs[i]))
+                        else:
+                            if hs[i] > ph * (1.0 + buf) and cs[i] < ph: sigs.append((i, False, hs[i]))
+                            elif ls[i] < pl * (1.0 - buf) and cs[i] > pl: sigs.append((i, True, ls[i]))
+                    sm[nm] = sigs
+                items.append((f"PDHL {pm} B{buf*100:.2f}", sm))
+    return items
+
+
+def run_mtf(mode="SWP", ltf="3m", htf="15m", year=2026, page=0, prog=None):
+    mode = mode.upper()
+    if mode not in MODES: mode = "SWP"
+    if ltf not in LTF_LIST: ltf = "3m"
+    if htf not in HTF_LIST: htf = "15m"
+    # Force valid HTF > LTF (or NONE)
+    if htf != "NONE" and TF_RANK[htf] <= TF_RANK[ltf]:
+        htf = "NONE"
+    page = max(0, int(page))
+
+    ltf_loaded, ltf_audit = _fetch_tf(year, ltf, prog=prog)
+    audit = list(ltf_audit)
+    aligned_list = [("NONE", None)]  # (tag, {nm: bias_arr})
+
+    if htf != "NONE":
+        htf_loaded, htf_audit = _fetch_tf(year, htf, prog=prog)
+        audit += htf_audit
+        hb = _compute_htf_bias(htf_loaded)
+        aligned_list = []
+        for bt in BIAS_TYPES:
+            amap = {}
+            for nm, _, _, _ in MARKETS:
+                ltf_ts_open = ltf_loaded[nm][12]
+                htf_ts_close, bdict = hb[nm]
+                amap[nm] = _align_htf(ltf_ts_open, htf_ts_close, bdict[bt])
+            aligned_list.append((f"{htf}:{bt}", amap))
+
+    if prog:
+        prog(f"Scanning {year} {mode} (Entry:{ltf} Check:{htf})...")
+    _log(f"Running {year} mode={mode} ltf={ltf} htf={htf}")
+    t0 = time.time()
+    sig_items = _build_signals(mode, ltf_loaded)
+    winners = []
+    tested = 0
+    for lbl, sm in sig_items:
+        for tag, amap in aligned_list:
+            tested += 1
+            _eval_signals(lbl, sm, ltf_loaded, winners, htf_tag=tag, aligned_bias=amap)
+    dt = time.time() - t0
+    winners.sort(key=lambda x: x[0], reverse=True)
+    _log(f"Done {year} {mode} {ltf}/{htf}: tested={tested} winners={len(winners)} in {dt:.1f}s")
+
+    total_w = len(winners)
+    total_pg = max(1, (total_w + PAGE_SIZE - 1) // PAGE_SIZE)
+    page = max(0, min(total_pg - 1, page))
+    s_idx = page * PAGE_SIZE
+    e_idx = min(total_w, s_idx + PAGE_SIZE)
+    chunk = winners[s_idx:e_idx]
+
+    htf_lbl = "NONE" if htf == "NONE" else f"{htf} (STR/EMA/MOM)"
+    lines = [
+        f"<b>{year} MTF {mode} — Entry:{ltf} | Check:{htf_lbl}</b>",
+        "<b>Win: 09:20-10:30, 13:30-14:30 | SL:LV/2C/1C (Under ₹1k) | RR 1:1-1:10 | 1T/d</b>",
+        f"<b>Tested: {tested} x 30 SL/RR ({dt:.1f}s) | ₹10k+: {s_idx+1 if chunk else 0}-{e_idx} of {total_w}</b>",
+        "",
+    ]
+    lines += audit
+    lines.append("")
+    if not chunk:
+        lines.append(f"0 setups at least ₹10,000 for {mode} ({ltf} / {htf}, {year}). Try another TF or mode.")
+    else:
+        for i_w, (tot, rr_sum, tr, dd, lbl, htag, sl_m, best_rr) in enumerate(chunk, s_idx + 1):
+            t_str = "" if htag == "NONE" else f" [{htag}]"
+            lines.append(f"{i_w}. {lbl}{t_str} | {sl_m} 1:{best_rr} | T:{tr} | {rr_sum:+.1f}R | ₹{tot:+,.0f} | DD:₹{dd:,.0f}")
+
+    btns = []
+    if page + 1 < total_pg:
+        rem = total_w - e_idx
+        btns.append([{"text": f"Next ({rem} more)", "callback_data": f"mtf:{mode}:{ltf}:{htf}:{year}:{page + 1}"}])
+    # Mode buttons
+    btns.append([{"text": ("✅" if m == mode else "") + m, "callback_data": f"mtf:{m}:{ltf}:{htf}:{year}:0"} for m in ("SWP", "FVG", "OB", "BOS")])
+    btns.append([{"text": ("✅" if m == mode else "") + m, "callback_data": f"mtf:{m}:{ltf}:{htf}:{year}:0"} for m in ("CH", "ORB", "PDL")])
+    # LTF (Entry TF) buttons
+    btns.append([{"text": ("E:" + t if t != ltf else f"✅E:{t}"), "callback_data": f"mtf:{mode}:{t}:{htf if (htf == 'NONE' or TF_RANK[htf] > TF_RANK[t]) else 'NONE'}:{year}:0"} for t in LTF_LIST])
+    # HTF (Check TF) buttons (only valid HTF > LTF, plus NONE)
+    valid_htfs = ["NONE"] + [t for t in HTF_LIST[1:] if TF_RANK[t] > TF_RANK[ltf]]
+    btns.append([{"text": ("C:" + ("OFF" if t == "NONE" else t) if t != htf else "✅C:" + ("OFF" if t == "NONE" else t)), "callback_data": f"mtf:{mode}:{ltf}:{t}:{year}:0"} for t in valid_htfs])
+    # Year buttons
+    btns.append([{"text": (f"✅{y}" if y == year else str(y)), "callback_data": f"mtf:{mode}:{ltf}:{htf}:{y}:0"} for y in (2026, 2025, 2024, 2023)])
+    return "\n".join(lines), btns

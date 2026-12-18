@@ -90,6 +90,51 @@ def _run_pa_btn(mode, yr, pg):
 
 
 
+def _run_mtf_btn(mode, ltf, htf, yr, pg):
+    tok = os.environ.get("INDIA_TELEGRAM_TOKEN", "").strip() or ""
+    cid = os.environ.get("TELEGRAM_CHAT_ID", "").strip() or getattr(smc_bot, "TELEGRAM_CHAT_ID", "")
+    mid = None
+    last_t = [0.0]
+    try:
+        r = requests.post(
+            f"https://api.telegram.org/bot{tok}/sendMessage",
+            json={"chat_id": cid, "text": f"⏳ Starting {yr} MTF {mode} (E:{ltf} C:{htf})..."},
+            timeout=10,
+        ).json()
+        mid = r.get("result", {}).get("message_id")
+    except Exception:
+        pass
+
+    def _prog(txt):
+        if not mid:
+            return
+        now_t = time.time()
+        if now_t - last_t[0] < 1.5:
+            return
+        last_t[0] = now_t
+        try:
+            requests.post(
+                f"https://api.telegram.org/bot{tok}/editMessageText",
+                json={"chat_id": cid, "message_id": mid, "text": txt},
+                timeout=8,
+            )
+        except Exception:
+            pass
+
+    try:
+        import pa_mtf_bt
+        txt, btns = pa_mtf_bt.run_mtf(mode, ltf, htf, yr, pg, prog=_prog)
+        if mid:
+            try:
+                requests.post(f"https://api.telegram.org/bot{tok}/deleteMessage", json={"chat_id": cid, "message_id": mid}, timeout=5)
+            except Exception:
+                pass
+        send_india_inline(txt, btns)
+    except Exception as ex:
+        send_india_telegram(f"<b>MTF BT ERR:</b> {str(ex)[:300]}")
+
+
+
 def _run_eb_btn(yr, f_start, pg):
     tok = os.environ.get("INDIA_TELEGRAM_TOKEN", "").strip() or ""
     cid = os.environ.get("TELEGRAM_CHAT_ID", "").strip() or getattr(smc_bot, "TELEGRAM_CHAT_ID", "")
@@ -215,6 +260,11 @@ def _poll_tg_cmds():
                         if len(parts) == 4:
                             threading.Thread(target=_run_pa_btn, args=(parts[1], int(parts[2]), int(parts[3])), daemon=True).start()
                         return
+                    if data.startswith("mtf:"):
+                        parts = data.split(":")
+                        if len(parts) == 6:
+                            threading.Thread(target=_run_mtf_btn, args=(parts[1], parts[2], parts[3], int(parts[4]), int(parts[5])), daemon=True).start()
+                        return
                     if data.startswith("eb:"):
                         pts = data.split(":")
                         if len(pts) == 4:
@@ -224,6 +274,9 @@ def _poll_tg_cmds():
                 continue
             m = u.get("message", {})
             if str(m.get("chat", {}).get("id", "")) != cid: continue
+            if (m.get("text") or "").strip().lower().startswith("/mtf"):
+                threading.Thread(target=_run_mtf_btn, args=("SWP", "3m", "15m", 2026, 0), daemon=True).start()
+                continue
             if (m.get("text") or "").strip().lower().startswith("/pa"):
                 threading.Thread(target=_run_pa_btn, args=("SWP", 2026, 0), daemon=True).start()
                 continue
