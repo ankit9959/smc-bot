@@ -274,6 +274,11 @@ def _poll_tg_cmds():
                 continue
             m = u.get("message", {})
             if str(m.get("chat", {}).get("id", "")) != cid: continue
+            if (m.get("text") or "").strip().lower().startswith("/full10yr"):
+                _ps = (m.get("text") or "").strip().split()
+                _sy = int(_ps[1]) if len(_ps) > 1 and _ps[1].isdigit() else 2018
+                threading.Thread(target=_run_mtf_btn, args=("FULL10YR", "3m", "NONE", _sy, 0), daemon=True).start()
+                continue
             if (m.get("text") or "").strip().lower().startswith("/auto10yr"):
                 threading.Thread(target=_run_mtf_btn, args=("AUTO10YR", "3m", "NONE", 2026, 0), daemon=True).start()
                 continue

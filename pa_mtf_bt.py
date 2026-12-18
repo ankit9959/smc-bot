@@ -719,7 +719,10 @@ def _build_signals(mode, loaded):
 
 
 def run_mtf(mode="SWP", ltf="3m", htf="15m", year=2026, page=0, prog=None):
-    if mode == "AUTO10YR":
+    if mode == "FULL10YR":
+        import pa_full10yr as _f10
+        return _f10.run_full_10yr_each(start_year=year, prog=prog)
+    elif mode == "AUTO10YR":
         import pa_auto10yr
         return pa_auto10yr.run_auto_10yr(prog=prog)
     if mode == "PORT10":
