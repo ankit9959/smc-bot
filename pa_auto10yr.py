@@ -15,8 +15,8 @@ import pa_mtf_bt as pmb
 import pa_r23_bt as r23
 import pa_wf_bt as pwf
 
-AUDIT_YEARS = (2017, 2018, 2019, 2020, 2021)
-VERIFIED_YEARS = (2022, 2023, 2024, 2025, 2026)
+AUDIT_YEARS = (2017, 2018)
+VERIFIED_YEARS = (2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026)
 TFS_DESC = ("1D", "1H", "30m", "15m", "5m", "3m")
 LTF_LIST = ("3m", "5m", "15m", "30m", "1H")
 
