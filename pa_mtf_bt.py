@@ -722,6 +722,8 @@ def run_mtf(mode="SWP", ltf="3m", htf="15m", year=2026, page=0, prog=None):
     mode = mode.upper()
     if mode == "ALL":
         return run_all_mtf(year=year, page=page, prog=prog)
+    if mode == "XC":
+        return run_xcheck_26_25(page=page, prog=prog)
     if mode not in MODES: mode = "SWP"
     if ltf not in LTF_LIST: ltf = "3m"
     if htf not in HTF_LIST: htf = "15m"
@@ -878,4 +880,166 @@ def run_all_mtf(year=2026, page=0, prog=None):
         btns.append([{"text": f"Next ({total_w - e_idx} more)", "callback_data": f"mtf:ALL:3m:NONE:{year}:{page + 1}"}])
     btns.append([{"text": (f"✅{y}" if y == year else str(y)), "callback_data": f"mtf:ALL:3m:NONE:{y}:0"} for y in (2026, 2025, 2024, 2023)])
     btns.append([{"text": "Manual 3m/15m SWP", "callback_data": f"mtf:SWP:3m:15m:{year}:0"}])
+    return "\n".join(lines), btns
+
+
+_XC_CACHE = {}
+
+def _eval_fixed(sigs_map, loaded, htf_bias_map, sl_m, rr_val):
+    sl_i = SL_MODES.index(sl_m)
+    rr_i = RRS.index(rr_val)
+    tot = r_sum = dd_all = 0.0
+    tr_cnt = 0
+    for nm, _, _, _ in MARKETS:
+        raw_sigs = sigs_map.get(nm)
+        if not raw_sigs:
+            continue
+        mkt = loaded[nm]
+        day_end = mkt[8]
+        bias_arr = htf_bias_map[nm] if htf_bias_map is not None else None
+        busy = -1
+        eq = pk = dd = 0.0
+        for entry_i, is_l, lv_p in raw_sigs:
+            if entry_i <= busy:
+                continue
+            if bias_arr is not None:
+                b = bias_arr[entry_i]
+                if is_l and b != 1: continue
+                if (not is_l) and b != -1: continue
+            sim = _get_sim(mkt, is_l, entry_i, lv_p, sl_i)
+            if sim is None:
+                continue
+            busy = day_end[entry_i]
+            tr_cnt += 1
+            rs, ps = sim
+            p = ps[rr_i]
+            tot += p; r_sum += rs[rr_i]; eq += p
+            if eq > pk: pk = eq
+            elif pk - eq > dd: dd = pk - eq
+        dd_all += dd
+    return tot, r_sum, tr_cnt, dd_all
+
+def _send_tg_csv(fname, rows_header, rows_data, caption=""):
+    import os, io, csv
+    tok = os.environ.get("INDIA_TELEGRAM_TOKEN", "").strip()
+    cid = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    if not cid:
+        try:
+            import smc_bot
+            cid = str(getattr(smc_bot, "TELEGRAM_CHAT_ID", "")).strip()
+        except Exception:
+            pass
+    if not tok or not cid:
+        _log(f"Skip CSV ({fname}): missing token/cid")
+        return False
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(rows_header)
+    w.writerows(rows_data)
+    data = buf.getvalue().encode("utf-8")
+    try:
+        r = requests.post(
+            f"https://api.telegram.org/bot{tok}/sendDocument",
+            data={"chat_id": cid, "caption": caption[:900]},
+            files={"document": (fname, data, "text/csv")},
+            timeout=30,
+        )
+        _log(f"Sent CSV {fname} ({len(data)}B) status={r.status_code}")
+        return r.status_code == 200
+    except Exception as ex:
+        _log(f"CSV err {fname}: {ex}")
+        return False
+
+def run_xcheck_26_25(page=0, prog=None):
+    page = max(0, int(page))
+    if "26_25" in _XC_CACHE:
+        surv, audit26, audit25, n_26, dt = _XC_CACHE["26_25"]
+    else:
+        t0 = time.time()
+        if 2026 not in _ALL_CACHE:
+            run_all_mtf(year=2026, page=0, prog=prog)
+        w26, audit26, _, _ = _ALL_CACHE[2026]
+        n_26 = len(w26)
+        _send_tg_csv(
+            "mtf_2026_10k.csv",
+            ["rank", "profit_2026", "R_2026", "trades_2026", "dd_2026", "setup", "check_htf", "sl_mode", "rr"],
+            [[i, f"{t:.0f}", f"{r:.1f}", tr, f"{dd:.0f}", lbl, ht, slm, f"1:{rr}"]
+             for i, (t, r, tr, dd, lbl, ht, slm, rr) in enumerate(w26, 1)],
+            caption=f"2026 AUTO ALL-MTF: All {n_26} setups >= ₹10,000",
+        )
+        by_lm = {}
+        for tot26, r26, tr26, dd26, flbl, htag, slm, rr in w26:
+            ltf = flbl[1:flbl.index("]")]
+            base_lbl = flbl[flbl.index("]") + 2:]
+            mode = base_lbl.split(" ")[0]
+            if mode == "PDHL": mode = "PDL"
+            by_lm.setdefault((ltf, mode), []).append((base_lbl, htag, slm, rr, tot26, r26, tr26, dd26))
+        _TF_CACHE.clear(); _TF_ORDER_USED.clear()
+        tf_data25, tf_bias25, audit25 = {}, {}, []
+        for idx_tf, tf in enumerate(("1D", "1H", "30m", "15m", "5m", "3m")):
+            if prog:
+                prog(f"XCHECK 26→25: Loading 2025 {tf} ({idx_tf+1}/6)\n{_bar(int(100 * idx_tf / 6))}")
+            ld, aud = _fetch_tf(2025, tf, prog=None)
+            tf_data25[tf] = ld
+            tf_bias25[tf] = _compute_htf_bias(ld)
+            n_ok = "MISS:0" if all("MISS:0" in a for a in aud) else "MISS!"
+            n_d = aud[0].split(":")[1].split("|")[0].strip() if aud else "?"
+            audit25.append(f"{tf}:{n_d}({n_ok})")
+            _log(f"XC25 fetched {tf}: {audit25[-1]}")
+        surv = []
+        keys_lm = sorted(by_lm.keys())
+        for s_i, (ltf, mode) in enumerate(keys_lm, 1):
+            if prog:
+                prog(f"XCHECK 26→25: {ltf} {mode} ({s_i}/{len(keys_lm)})\n{_bar(int(100 * s_i / len(keys_lm)))}")
+            ld = tf_data25[ltf]
+            sig_dict = dict(_build_signals(mode, ld))
+            aligned_cache = {"NONE": None}
+            for base_lbl, htag, slm, rr, tot26, r26, tr26, dd26 in by_lm[(ltf, mode)]:
+                sm = sig_dict.get(base_lbl)
+                if not sm: continue
+                if htag not in aligned_cache:
+                    htf, bt = htag.split(":")
+                    hb = tf_bias25[htf]
+                    aligned_cache[htag] = {nm: _align_htf(ld[nm][12], hb[nm][0], hb[nm][1][bt]) for nm, _, _, _ in MARKETS}
+                tot25, r25, tr25, dd25 = _eval_fixed(sm, ld, aligned_cache[htag], slm, rr)
+                if tot25 >= MIN_PROFIT:
+                    surv.append((tot25 + tot26, tot25, tot26, r25, tr25, dd25, dd26, f"[{ltf}] {base_lbl}", htag, slm, rr))
+            for nm, _, _, _ in MARKETS:
+                ld[nm][14].clear()
+        surv.sort(key=lambda x: x[0], reverse=True)
+        dt = time.time() - t0
+        _XC_CACHE["26_25"] = (surv, audit26, audit25, n_26, dt)
+        _log(f"XCHECK 26->25 DONE: {len(surv)}/{n_26} survived in {dt:.1f}s")
+        if surv:
+            _send_tg_csv(
+                "mtf_25_26_survivors.csv",
+                ["rank", "total_2yr", "profit_2025", "profit_2026", "R_2025", "trades_2025", "dd_2025", "dd_2026", "setup", "check_htf", "sl_mode", "rr"],
+                [[i, f"{t2:.0f}", f"{p25:.0f}", f"{p26:.0f}", f"{r25:.1f}", tr25, f"{d25:.0f}", f"{d26:.0f}", lbl, ht, slm, f"1:{rr}"]
+                 for i, (t2, p25, p26, r25, tr25, d25, d26, lbl, ht, slm, rr) in enumerate(surv, 1)],
+                caption=f"2025+2026 SURVIVORS: {len(surv)} of {n_26} (>= ₹10k in BOTH years)",
+            )
+    ps = 25
+    total_w = len(surv)
+    total_pg = max(1, (total_w + ps - 1) // ps)
+    page = max(0, min(total_pg - 1, page))
+    s_idx = page * ps
+    e_idx = min(total_w, s_idx + ps)
+    chunk = surv[s_idx:e_idx]
+    lines = [
+        f"<b>2025+2026 AUTO MTF SURVIVORS ({total_w} of {n_26})</b>",
+        "<b>Locked Rule+TF+Bias+SL+RR | Both years &gt;= ₹10k | 1T/d</b>",
+        f"<b>Done in {dt:.1f}s | Showing {s_idx+1 if chunk else 0}-{e_idx} of {total_w}</b>",
+        "25: " + " ".join(audit25),
+        "",
+    ]
+    if not chunk:
+        lines.append(f"0 of {n_26} setups made ₹10,000+ in BOTH 2025 and 2026.")
+    else:
+        for i_w, (t2, p25, p26, r25, tr25, d25, d26, lbl, ht, slm, rr) in enumerate(chunk, s_idx + 1):
+            ts = "" if ht == "NONE" else f" C:{ht}"
+            lines.append(f"{i_w}. {lbl}{ts} | {slm} 1:{rr} | 2yr:₹{t2:+,.0f} (25:₹{p25:+,.0f} DD:₹{d25:,.0f} | 26:₹{p26:+,.0f} DD:₹{d26:,.0f})")
+    btns = []
+    if page + 1 < total_pg:
+        btns.append([{"text": f"Next ({total_w - e_idx} more)", "callback_data": f"mtf:XC:3m:NONE:2025:{page + 1}"}])
+    btns.append([{"text": "2026 ALL-MTF", "callback_data": "mtf:ALL:3m:NONE:2026:0"}])
     return "\n".join(lines), btns
