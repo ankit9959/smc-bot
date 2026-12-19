@@ -121,7 +121,7 @@ def run_xtest_1000(prog=None):
     for idx, yr in enumerate(ALL_10_YEARS, 1):
         if prog:
             prog(a10._ui_card("XTEST 1000 • 10-YR", f"Year {yr} ({n} setups)", idx, len(ALL_10_YEARS), t0).replace("<b>","").replace("</b>","").replace("<code>","").replace("</code>",""))
-        items, ay = pwf._run_one_year(yr, items, filt=None, prog=prog)
+        items, ay = pwf._run_one_year(yr, items, min_profit_filter=None, prog=prog)
         ok = "OK" if all("MISS:0" in a for a in ay) else "MISS!"
         aud_lines.append(f"{yr}:{ok}")
         gc.collect()
