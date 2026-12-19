@@ -1,11 +1,15 @@
 """
-pa_full10yr.py — Independent Full 19-Mode (~1.24M Combos) Scan (ZIP + 5 Retries!)
+pa_full10yr.py — OOM-Proof (512 MB Render Safe!) Independent Full 19-Mode Scan
 Single Telegram command: /full10yr   (or /full10yr 2022 to resume from any year)
 
-Already DONE & saved in Telegram: 2017, 2018, 2020.
-Default runs remaining 7 years:
-  2019 -> 2021 -> 2022 -> 2023 -> 2024 -> 2025 -> 2026
-Compresses each yearly CSV to .zip (~7x smaller!) and uploads with 5 retries + 180s write timeout.
+Already DONE & saved in Telegram: 2017, 2018, 2020, 2021, 2026 (full_19_modes_2026_10k.csv).
+Default runs ONLY the 5 remaining years:
+  2019 -> 2022 -> 2023 -> 2024 -> 2025
+
+OOM Fix (prevents Render 512 MB restart seen at 245,731 dicts in 2022):
+  - Keeps > ₹0 for 2019 (smaller year: ~95k rows)
+  - Keeps >= ₹5,000 for 2022-2025 (drops tiny ₹10-₹4,999 noise; keeps EVERY ₹10k+ & Top 1000!)
+  - Sends compact .zip (with 5 retries + 180s timeout) and frees RAM immediately after each year.
 """
 import csv
 import gc
@@ -18,7 +22,11 @@ import pa_mtf_bt as pmb
 import pa_wf_bt as pwf
 import pa_auto10yr as a10
 
-DEFAULT_YEARS = (2019, 2021, 2022, 2023, 2024, 2025, 2026)
+DEFAULT_YEARS = (2019, 2022, 2023, 2024, 2025)
+
+
+def _min_pnl_for_year(yr):
+    return 0.0 if yr <= 2019 else 5000.0
 
 
 def _tg_creds():
@@ -63,7 +71,6 @@ def _build_csv_bytes(items, yr):
 def _send_zip_with_retry(csv_name, items, yr, caption):
     tok, cid = _tg_creds()
     if not (tok and cid):
-        pmb._log(f"ZIP fallback to _send_csv_for_stage for {csv_name}")
         for attempt in range(1, 4):
             try:
                 pwf._send_csv_for_stage(csv_name, items, [yr], caption)
@@ -77,7 +84,9 @@ def _send_zip_with_retry(csv_name, items, yr, caption):
     zbuf = io.BytesIO()
     with zipfile.ZipFile(zbuf, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         zf.writestr(csv_name, raw)
+    del raw
     zbytes = zbuf.getvalue()
+    zbuf.close()
     zname = csv_name.replace(".csv", ".zip")
     zmb = len(zbytes) / (1024.0 * 1024.0)
     cap_full = f"{caption} | ZIP:{zmb:.1f}MB"
@@ -99,7 +108,6 @@ def _send_zip_with_retry(csv_name, items, yr, caption):
             pmb._log(f"ZIP err {zname} attempt {attempt}/5: {e}")
         time.sleep(6 * attempt)
 
-    # Final fallback: try raw CSV helper once
     try:
         pwf._send_csv_for_stage(csv_name, items, [yr], caption)
     except Exception as e:
@@ -107,8 +115,73 @@ def _send_zip_with_retry(csv_name, items, yr, caption):
     return False
 
 
+def _full_19mode_year_oomsafe(year, min_pnl=5000.0, prog=None):
+    """Same exact 19-mode scan as a10._full_19mode_year, but filters < min_pnl on the fly to save 5x RAM."""
+    t0 = time.time()
+    pmb._TF_CACHE.clear()
+    pmb._TF_ORDER_USED.clear()
+    tf_data, tf_bias, audits = {}, {}, []
+    for i, tf in enumerate(a10.TFS_DESC):
+        if prog:
+            prog(a10._ui_card(f"LOAD {year}", f"TF {tf} (MISS:0 check)", i + 1, len(a10.TFS_DESC), t0))
+        ld, aud = pmb._fetch_tf(year, tf, prog=None)
+        tf_data[tf] = ld
+        tf_bias[tf] = pmb._compute_htf_bias(ld)
+        ok = "MISS:0" if all("MISS:0" in a for a in aud) else "MISS!"
+        nd = aud[0].split(":")[1].split("|")[0].strip() if aud else "?"
+        audits.append(f"{tf}:{nd}({ok})")
+
+    import pa_r23_bt as r23
+    winners = []
+    total_steps = len(a10.LTF_LIST) * len(r23.ALL_19_MODES)
+    step = 0
+    yr_key = str(year)[-2:]
+    pcol = f"p{yr_key}"
+
+    for ltf in a10.LTF_LIST:
+        ld = tf_data[ltf]
+        htf_list = list(r23.ALL_TFS[r23.ALL_TFS.index(ltf) + 1:])
+        aligned_list = [("NONE", None)]
+        for htf in htf_list:
+            hb = tf_bias[htf]
+            for bt in r23.BIAS_KINDS:
+                al = {nm: pmb._align_htf(ld[nm][12], hb[nm][0], hb[nm][1][bt]) for nm, _, _, _ in pmb.MARKETS}
+                aligned_list.append((f"{htf}:{bt}", al))
+        for mode in r23.ALL_19_MODES:
+            step += 1
+            if prog and (step % 2 == 0 or step == 1 or step == total_steps):
+                prog(a10._ui_card(f"19-MODE {year} (>=₹{int(min_pnl):,})", f"[{ltf}] {mode}", step, total_steps, t0, kept=len(winners)))
+            if mode in r23.R1_MODES:
+                rnd = "R1"
+                sig_items = pmb._build_signals(mode, ld)
+            else:
+                rnd = "R2" if mode in r23.R2_MODES else "R3"
+                sig_items = r23.build_new_signals(mode, ld)
+            tmp = []
+            for base_lbl, smap in sig_items:
+                flbl = f"[{ltf}] {base_lbl}"
+                for htag, al in aligned_list:
+                    a10._eval_year0_full(smap, ld, htag, al, flbl, rnd, yr_key, tmp, min_trades=10)
+            if min_pnl > 0.0:
+                for x in tmp:
+                    if x.get(pcol, 0.0) >= min_pnl:
+                        winners.append(x)
+            else:
+                winners.extend(tmp)
+            tmp.clear()
+            for nm, _, _, _ in pmb.MARKETS:
+                ld[nm][14].clear()
+        del aligned_list
+        gc.collect()
+
+    tf_data.clear()
+    tf_bias.clear()
+    gc.collect()
+    pmb._log(f"FULL10 OOMSAFE {year} DONE: {len(winners):,} (>=₹{int(min_pnl):,}) in {time.time()-t0:.1f}s")
+    return winners, audits
+
+
 def run_full_10yr_each(start_year=2019, prog=None):
-    # Support default missing-only list when started with /full10yr (or /full10yr 2018 to include 2018)
     if int(start_year) == 2018:
         years = list(DEFAULT_YEARS)
     else:
@@ -117,30 +190,31 @@ def run_full_10yr_each(start_year=2019, prog=None):
             years = list(DEFAULT_YEARS)
 
     t_all = time.time()
-    summary = [f"FULL 19-MODE REMAINING YEARS COMPLETE ({years[0]}..{years[-1]})", ""]
+    summary = [f"FULL 19-MODE REMAINING 5 YEARS COMPLETE ({years[0]}..{years[-1]})", ""]
 
     for idx, yr in enumerate(years, 1):
+        mp = _min_pnl_for_year(yr)
         def _sub_prog(txt, _yr=yr, _idx=idx):
             if prog:
                 clean = (
                     txt.replace("<b>", "").replace("</b>", "")
                     .replace("<code>", "").replace("</code>", "")
-                    .replace("STEP 2 • ", "")
                     .replace("AUTO 10-YR QUANT ENGINE", f"YEAR {_yr} ({_idx}/{len(years)})")
                 )
                 prog(clean)
 
         t_yr = time.time()
-        items, aud = a10._full_19mode_year(yr, prog=_sub_prog)
+        items, aud = _full_19mode_year_oomsafe(yr, min_pnl=mp, prog=_sub_prog)
         dt_yr = time.time() - t_yr
         fname = f"full10_y{yr}_pos.csv"
-        cap = f"FULL10 {yr} ({idx}/{len(years)}): {len(items):,} (>₹0, T>=10) | {dt_yr/60:.1f}m | {' '.join(aud)}"
+        tag = f">₹0" if mp == 0 else f">=₹{int(mp):,}"
+        cap = f"FULL10 {yr} ({idx}/{len(years)}): {len(items):,} ({tag}, T>=10) | {dt_yr/60:.1f}m | {' '.join(aud)}"
         ok = _send_zip_with_retry(fname, items, yr, cap)
-        summary.append(f"{yr}: {len(items):,} winners ({dt_yr/60:.1f} min) -> {'ZIP OK' if ok else 'SEND ERR'}")
+        summary.append(f"{yr}: {len(items):,} winners ({tag}, {dt_yr/60:.1f} min) -> {'ZIP OK' if ok else 'SEND ERR'}")
         items.clear()
         gc.collect()
 
     total_min = (time.time() - t_all) / 60.0
     summary.append("")
-    summary.append(f"Total time: {total_min:.1f} min | Already had: 2017, 2018, 2020 | Now all 10 yrs (2017-2026) ready!")
+    summary.append(f"Total time: {total_min:.1f} min | Already had: 2017, 2018, 2020, 2021, 2026 | All 10 yrs READY!")
     return "\n".join(summary), []
