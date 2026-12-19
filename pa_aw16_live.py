@@ -172,7 +172,7 @@ AW16 = [
     "id": "AW13",
     "round": "R1",
     "ltf": "3m",
-    "mode": "PDHL",
+    "mode": "PDL",
     "bl": "PDHL REJ B0.08",
     "htag": "30m:MOM",
     "slm": "2C",
