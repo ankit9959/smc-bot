@@ -1,3 +1,4 @@
+import pa_opt_check
 import pa_aw16_live
 import os, time, requests, threading
 from datetime import datetime, timezone, timedelta
@@ -362,6 +363,9 @@ def _poll_tg_cmds():
                 parts = txt.split()
                 n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
                 send_india_telegram(pa_aw16_live.set_cap(n))
+            elif txt in ("/optcheck", "optcheck"):
+                send_india_telegram("⏳ Checking Angel One option range & last 7d AW16 signals...")
+                threading.Thread(target=lambda: pa_opt_check.run_opt_check(send_india_telegram), daemon=True).start()
             elif txt in ("/awjournal", "awjournal"):
                 threading.Thread(target=lambda: pa_aw16_live.journal_summary_and_send(send_india_telegram), daemon=True).start()
             elif txt in ("/awtest", "awtest"):
