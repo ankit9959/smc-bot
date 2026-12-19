@@ -567,7 +567,7 @@ def scan_india_5m_ema():
 def run_india_loop():
     _poll_tg_cmds()
     ang_msg = angel_api.test_angel_login()
-    send_india_telegram(f"<b>AW16 LIVE BOT ONLINE (CAP 0 | PAPER FIRST)</b>\n{ang_msg}\nDays: Mon-Fri | 09:20-10:30 & 13:30-14:30 | 16 Setups | 11 Modes | Cap 0 (UNLIM) | 09:20-10:30 & 13:30-14:30")
+    send_india_telegram(f"<b>AW16 LIVE BOT ONLINE (CAP 0 | PAPER FIRST)</b>\n{ang_msg}\nDays: Mon-Fri | 09:20-14:30 | 16 Setups | 11 Modes | Cap 0 (UNLIM) | 09:20-14:30")
     while True:
         try:
             _poll_tg_cmds()

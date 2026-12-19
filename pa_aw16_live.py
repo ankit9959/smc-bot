@@ -383,7 +383,7 @@ def _build_mkt_tuple(rows, lot, theta_mult, tf, today_str, drop_forming=True):
         ep = _parse_iso_epoch(ts_s)
         ts_open.append(ep)
         ts_close.append(ep + bar_sec)
-        in_win.append((560 <= mm <= 630) or (810 <= mm <= 870))
+        in_win.append(560 <= mm <= 870)
 
     day_start, day_end, pdh, pdl = [0] * n, [0] * n, [0.0] * n, [0.0] * n
     prev_h = prev_l = 0.0
@@ -741,7 +741,7 @@ def scan_aw16_live(send_tg):
         )
 
     # 4) Entries only inside locked IST windows
-    in_win = (560 <= mins <= 630) or (810 <= mins <= 870)
+    in_win = (560 <= mins <= 870)
     if not in_win:
         return
 
