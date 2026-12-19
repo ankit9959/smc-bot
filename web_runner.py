@@ -206,7 +206,7 @@ def start_bot_thread():
             time.sleep(15)
 
 if __name__ == '__main__':
-    threading.Thread(target=start_bot_thread, daemon=True).start()
+    # DISABLED_BTC: threading.Thread(target=start_bot_thread, daemon=True).start()
     threading.Thread(target=india_bot.run_india_loop, daemon=True).start()
     app.run(host='0.0.0.0', port=int(os.environ.get("PORT", 10000)))
 
