@@ -94,5 +94,12 @@ def run_export(send_tg):
         w.writerow(["year","date","entry_time","exit_time","index","sid","opt_type","entry_spot","sl_spot","tgt_spot","exit_spot","risk_pts","reason","r_mult","formula_pnl","lot","step","bars_held","ltf"])
         w.writerows(rows)
     cap = f"AW16 2025-2026: {sim_cnt}T | PORT_FINAL Formula Rs {sim_pnl:+,.0f} | {time.time()-t0:.1f}s"
-    ok = aw._tg_send_document(CSV_PATH, cap)
+    import os, requests, smc_bot
+    _tok = os.environ.get("INDIA_TELEGRAM_TOKEN", "").strip()
+    _cid = str(os.environ.get("TELEGRAM_CHAT_ID", "").strip() or getattr(smc_bot, "TELEGRAM_CHAT_ID", ""))
+    ok = False
+    if _tok and _cid:
+        with open(CSV_PATH, "rb") as _f:
+            _r = requests.post(f"https://api.telegram.org/bot{_tok}/sendDocument", data={"chat_id": _cid, "caption": cap[:1000]}, files={"document": ("aw16_trades_2526.csv", _f.read(), "text/csv")}, timeout=60)
+            ok = (_r.status_code == 200 and _r.json().get("ok"))
     send_tg(f"{'✅ SENT' if ok else '❌ SEND_FAIL'} | {cap}")

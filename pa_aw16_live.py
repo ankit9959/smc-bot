@@ -106,6 +106,7 @@ _STATE_LOCK = threading.Lock()
 def _get_tg_creds():
     tok = (
         os.environ.get("INDIA_BOT_TOKEN")
+        or os.environ.get("INDIA_TELEGRAM_TOKEN")
         or os.environ.get("TELEGRAM_BOT_TOKEN")
         or os.environ.get("BOT_TOKEN")
         or ""
