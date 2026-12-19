@@ -382,7 +382,7 @@ def _build_mkt_tuple(rows, lot, theta_mult, tf, today_str, drop_forming=True):
         ep = _parse_iso_epoch(ts_s)
         ts_open.append(ep)
         ts_close.append(ep + bar_sec)
-        in_win.append(((560 <= mm <= 630) or (810 <= mm <= 870)) and d_s == today_str)
+        in_win.append((560 <= mm <= 630) or (810 <= mm <= 870))
 
     day_start, day_end, pdh, pdl = [0] * n, [0] * n, [0.0] * n, [0.0] * n
     prev_h = prev_l = 0.0
