@@ -719,7 +719,10 @@ def _build_signals(mode, loaded):
 
 
 def run_mtf(mode="SWP", ltf="3m", htf="15m", year=2026, page=0, prog=None):
-    if mode == "XTEST1000":
+    if mode == "PORTFINAL":
+        import pa_port_final as _pf
+        return _pf.run_port_final(prog=prog)
+    elif mode == "XTEST1000":
         import pa_xtest1000 as _xt
         return _xt.run_xtest_1000(prog=prog)
     elif mode == "FULL10YR":

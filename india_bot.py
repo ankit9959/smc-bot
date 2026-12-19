@@ -279,6 +279,9 @@ def _poll_tg_cmds():
                 _sy = int(_ps[1]) if len(_ps) > 1 and _ps[1].isdigit() else 2018
                 threading.Thread(target=_run_mtf_btn, args=("FULL10YR", "3m", "NONE", _sy, 0), daemon=True).start()
                 continue
+            if (m.get("text") or "").strip().lower().startswith("/portfinal"):
+                threading.Thread(target=_run_mtf_btn, args=("PORTFINAL", "3m", "NONE", 2026, 0), daemon=True).start()
+                continue
             if (m.get("text") or "").strip().lower().startswith("/xtest1000"):
                 threading.Thread(target=_run_mtf_btn, args=("XTEST1000", "3m", "NONE", 2026, 0), daemon=True).start()
                 continue
