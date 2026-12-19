@@ -1,3 +1,4 @@
+import pa_aw16_live
 import os, time, requests, threading
 from datetime import datetime, timezone, timedelta
 import smc_bot, angel_api
@@ -355,6 +356,15 @@ def _poll_tg_cmds():
                 send_india_telegram("\n".join(out))
             elif txt in ("/health", "health", "🩺 health check"):
                 send_india_telegram(_health_report())
+            elif txt in ("/aw16", "aw16"):
+                send_india_telegram(pa_aw16_live.status_text())
+            elif txt.startswith("/awcap"):
+                parts = txt.split()
+                n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+                send_india_telegram(pa_aw16_live.set_cap(n))
+            elif txt in ("/awtest", "awtest"):
+                send_india_telegram("⏳ AW16 dry-run test starting (no orders)...")
+                threading.Thread(target=lambda: send_india_telegram(pa_aw16_live.dry_run_test()), daemon=True).start()
             elif txt in ("/status", "status", "📊 status"):
                 b = angel_api.get_balance()
                 m = "ON 🟢" if angel_api._auto_trade else "OFF 🔴 (Paper)"
@@ -547,10 +557,10 @@ def scan_india_5m_ema():
 def run_india_loop():
     _poll_tg_cmds()
     ang_msg = angel_api.test_angel_login()
-    send_india_telegram(f"<b>INDIA 5M EMA BOT ONLINE (PRO)</b>\n{ang_msg}\nDays: Mon-Fri | 09:20-10:30 & 13:30-14:30 | EMA 10/50 ADX>=14 | 50k+ Vol")
+    send_india_telegram(f"<b>AW16 LIVE BOT ONLINE (CAP 0 | PAPER FIRST)</b>\n{ang_msg}\nDays: Mon-Fri | 09:20-10:30 & 13:30-14:30 | 16 Setups | 11 Modes | Cap 0 (UNLIM) | 09:20-10:30 & 13:30-14:30")
     while True:
         try:
             _poll_tg_cmds()
-            scan_india_5m_ema()
+            pa_aw16_live.scan_aw16_live(send_india_telegram)
         except Exception as e: print("India loop err:", e); _alert_err("LOOP", str(e))
         time.sleep(30)
