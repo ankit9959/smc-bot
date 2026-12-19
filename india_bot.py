@@ -362,6 +362,8 @@ def _poll_tg_cmds():
                 parts = txt.split()
                 n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
                 send_india_telegram(pa_aw16_live.set_cap(n))
+            elif txt in ("/awjournal", "awjournal"):
+                threading.Thread(target=lambda: pa_aw16_live.journal_summary_and_send(send_india_telegram), daemon=True).start()
             elif txt in ("/awtest", "awtest"):
                 send_india_telegram("⏳ AW16 dry-run test starting (no orders)...")
                 threading.Thread(target=lambda: send_india_telegram(pa_aw16_live.dry_run_test()), daemon=True).start()
