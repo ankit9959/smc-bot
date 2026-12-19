@@ -539,8 +539,11 @@ def _compute_sl(mkt, is_l, entry_i, lv_p, slm):
     if risk <= 0:
         return None
     pct = risk / entry
-    if pct < MIN_SL_PCT or pct > MAX_SL_PCT:
+    if pct < MIN_SL_PCT:
         return None
+    if pct > MAX_SL_PCT:
+        risk = entry * MAX_SL_PCT
+        sl_raw = (entry - risk) if is_l else (entry + risk)
     return entry, sl_raw, risk
 
 
