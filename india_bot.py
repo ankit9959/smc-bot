@@ -363,6 +363,10 @@ def _poll_tg_cmds():
                 parts = txt.split()
                 n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
                 send_india_telegram(pa_aw16_live.set_cap(n))
+            elif txt in ("/awexport", "awexport"):
+                send_india_telegram("⏳ Exporting AW16 2025-2026 trades CSV (Read-Only)...")
+                import pa_export_aw16
+                threading.Thread(target=lambda: pa_export_aw16.run_export(send_india_telegram), daemon=True).start()
             elif txt in ("/optcheck", "optcheck"):
                 send_india_telegram("⏳ Checking Angel One option range & last 7d AW16 signals...")
                 threading.Thread(target=lambda: pa_opt_check.run_opt_check(send_india_telegram), daemon=True).start()
