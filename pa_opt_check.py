@@ -204,17 +204,31 @@ def run_opt_check(send_tg):
                             rp = (p_out - p_in) * o_lot - CHARGES
                             rpnl_s = f" | CE₹{rp:+,.0f}"
 
-                    trades.append((ts_o[entry_i], f"• {dt_s} {s['id']} {nm[:5]} {'B' if is_l else 'S'} {reason} ({r_m:+.1f}R) F₹{fpnl:+,.0f}{rpnl_s}", fpnl))
+                    spot_pts = (ex_p - entry) if is_l else (entry - ex_p)
+                    rp_val = rp if (nm in opt_info and is_l and p_in and p_out) else None
+                    trades.append((ts_o[entry_i], f"• {dt_s} {s['id']} {nm[:5]} {'B' if is_l else 'S'} {reason} | Spot:{spot_pts:+.1f}p ({r_m:+.1f}R) | F₹{fpnl:+,.0f}{rpnl_s}", fpnl, r_m, spot_pts, nm, rp_val))
 
     trades.sort(key=lambda x: x[0])
     if not trades:
         lines.append("• No AW16 signals in last ~7 trading days.")
     else:
         tot_f = sum(x[2] for x in trades)
-        wins = sum(1 for x in trades if x[2] > 0)
-        lines.append(f"Total: <b>{len(trades)}T</b> ({wins}W/{len(trades)-wins}L) | Formula: <b>₹{tot_f:+,.0f}</b>")
-        for _, row_s, _ in trades[-18:]:
-            lines.append(row_s)
+        tot_r = sum(x[3] for x in trades)
+        wins = sum(1 for x in trades if x[3] > 0)
+        nif_pts = sum(x[4] for x in trades if x[5] == "NIFTY 50")
+        sen_pts = sum(x[4] for x in trades if x[5] == "SENSEX")
+        ce_pairs = [(x[2], x[6]) for x in trades if x[6] is not None]
+        lines.append(
+            f"Total: <b>{len(trades)}T</b> ({wins}W/{len(trades)-wins}L) | Spot R: <b>{tot_r:+.1f}R</b>\n"
+            f"Spot Pts: NIFTY <b>{nif_pts:+.1f}</b> | SENSEX <b>{sen_pts:+.1f}</b>\n"
+            f"Formula Total: <b>₹{tot_f:+,.0f}</b>"
+        )
+        if ce_pairs:
+            f_sub = sum(a for a, _ in ce_pairs)
+            c_sub = sum(b for _, b in ce_pairs)
+            lines.append(f"CE Match ({len(ce_pairs)}T): F<b>₹{f_sub:+,.0f}</b> vs Real CE<b>₹{c_sub:+,.0f}</b>")
+        for row_t in trades[-18:]:
+            lines.append(row_t[1])
         if len(trades) > 18:
             lines.append(f"<i>(Showing last 18 of {len(trades)} signals)</i>")
 
