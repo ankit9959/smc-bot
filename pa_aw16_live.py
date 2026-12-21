@@ -729,8 +729,8 @@ def scan_aw16_live(send_tg):
         _save_state()
         send_backup_files(reason=st["date"])
 
-    # 3) Heartbeat every 30 min
-    if time.time() - _LAST_HB >= 1800:
+    # 3) Heartbeat every 5 min
+    if time.time() - _LAST_HB >= 300:
         _LAST_HB = time.time()
         cap_lbl = "UNLIM(0)" if st["cap"] == 0 else f"CAP{st['cap']}"
         mode_lbl = "LIVE" if angel_api._auto_trade else "PAPER"
