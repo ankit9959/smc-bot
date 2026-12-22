@@ -1,0 +1,2 @@
+date,trade_no,sid,ltf,mode,setup,htf_bias,index,side,opt_type,opt_sym,opt_tok,qty,entry_time,exit_time,held_mins,bars_held,entry_spot,sl_spot,target_spot,exit_spot,risk_pts,r_mult,entry_ltp,exit_ltp,capital_used_rs,real_gross_pnl,charges_rs,real_net_pnl,formula_pnl,theta_iv_diff,sl_mode,rr,reason,run_mode
+2026-12-22,1,AW03,5m,MSS,[5m] MSS S12 G0.08 W6,1H:STR,SENSEX,SELL,PE,SENSEX26D2482500PE,825960,20,09:25,09:26,0.6,1,82904.37,83036.67,82375.17,83036.67,132.30,-1.00,201.75,200.25,4035,-30,55,-85,-984,+1293,1C,4,SL,PAPER
