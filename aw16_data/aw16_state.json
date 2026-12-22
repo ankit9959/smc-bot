@@ -1,0 +1,46 @@
+{
+  "date": "2026-12-22",
+  "cap": 0,
+  "done_keys": [
+    "AW03|SENSEX"
+  ],
+  "active": {
+    "AW03|SENSEX": {
+      "trade_no": 1,
+      "sid": "AW03",
+      "mode": "MSS",
+      "htag": "1H:STR",
+      "slm": "1C",
+      "setup": "[5m] MSS S12 G0.08 W6",
+      "ltf": "5m",
+      "index": "SENSEX",
+      "side": "SELL",
+      "opt_type": "PE",
+      "entry": 82904.37,
+      "sl": 83036.67,
+      "target": 82375.16999999998,
+      "risk": 132.3000000000029,
+      "rr": 4,
+      "lot": 20,
+      "qty": 20,
+      "theta_mult": 1.6666666666666667,
+      "entry_ts": 1797911753.5823143,
+      "entry_time": "09:25",
+      "opt_sym": "SENSEX26D2482500PE",
+      "opt_tok": "825960",
+      "entry_ltp": 201.75
+    }
+  },
+  "daily_count": {
+    "SENSEX": 1
+  },
+  "closed_count": 0,
+  "wins": 0,
+  "losses": 0,
+  "day_real_pnl": 0.0,
+  "day_formula_pnl": 0.0,
+  "loss_alerted": false,
+  "eod_backed_up": false,
+  "total_trade_no": 1,
+  "last_err": ""
+}
