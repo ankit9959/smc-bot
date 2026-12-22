@@ -2,11 +2,39 @@
   "date": "2026-12-22",
   "cap": 0,
   "done_keys": [
-    "AW03|SENSEX"
+    "AW03|SENSEX",
+    "AW04|NIFTY 50"
   ],
-  "active": {},
+  "active": {
+    "AW04|NIFTY 50": {
+      "trade_no": 2,
+      "sid": "AW04",
+      "mode": "SWP",
+      "htag": "5m:EMA",
+      "slm": "1C",
+      "setup": "[3m] SWP N5 W5G0.05 W4",
+      "ltf": "3m",
+      "index": "NIFTY 50",
+      "side": "SELL",
+      "opt_type": "PE",
+      "entry": 25483.65,
+      "sl": 25511.9,
+      "target": 25257.65,
+      "risk": 28.25,
+      "rr": 8,
+      "lot": 65,
+      "qty": 65,
+      "theta_mult": 1.0,
+      "entry_ts": 1797911862.844694,
+      "entry_time": "09:27",
+      "opt_sym": "NIFTY22DEC2625500PE",
+      "opt_tok": "58589",
+      "entry_ltp": 63.15
+    }
+  },
   "daily_count": {
-    "SENSEX": 1
+    "SENSEX": 1,
+    "NIFTY 50": 1
   },
   "closed_count": 1,
   "wins": 0,
@@ -15,6 +43,6 @@
   "day_formula_pnl": -984.1000000000204,
   "loss_alerted": false,
   "eod_backed_up": false,
-  "total_trade_no": 1,
+  "total_trade_no": 2,
   "last_err": ""
 }
