@@ -4,42 +4,15 @@
   "done_keys": [
     "AW14|NIFTY 50"
   ],
-  "active": {
-    "AW14|NIFTY 50": {
-      "trade_no": 6,
-      "sid": "AW14",
-      "mode": "ORB",
-      "htag": "1D:MOM",
-      "slm": "2C",
-      "setup": "[3m] ORB 45m RET B0.05",
-      "ltf": "3m",
-      "index": "NIFTY 50",
-      "side": "SELL",
-      "opt_type": "PE",
-      "entry": 25330.2,
-      "sl": 25358.55,
-      "target": 25160.10000000001,
-      "risk": 28.349999999998545,
-      "rr": 6,
-      "lot": 65,
-      "qty": 65,
-      "theta_mult": 1.0,
-      "entry_ts": 1798002926.2658346,
-      "entry_bar_ts": 1798002540,
-      "entry_time": "10:45",
-      "opt_sym": "NIFTY29DEC2625300PE",
-      "opt_tok": "63922",
-      "entry_ltp": 113.9
-    }
-  },
+  "active": {},
   "daily_count": {
     "NIFTY 50": 1
   },
-  "closed_count": 0,
+  "closed_count": 1,
   "wins": 0,
-  "losses": 0,
-  "day_real_pnl": 0.0,
-  "day_formula_pnl": 0.0,
+  "losses": 1,
+  "day_real_pnl": -809.0000000000006,
+  "day_formula_pnl": -705.8124999999668,
   "loss_alerted": false,
   "eod_backed_up": false,
   "total_trade_no": 6,
