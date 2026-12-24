@@ -14,7 +14,7 @@
   "day_real_pnl": -483.0000000000001,
   "day_formula_pnl": -1044.7200000000448,
   "loss_alerted": false,
-  "eod_backed_up": false,
+  "eod_backed_up": true,
   "total_trade_no": 9,
   "last_err": ""
 }
