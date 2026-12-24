@@ -1,23 +1,47 @@
 {
-  "date": "2026-12-23",
+  "date": "2026-12-24",
   "cap": 0,
   "done_keys": [
-    "AW14|NIFTY 50",
-    "AW14|SENSEX",
-    "AW09|SENSEX"
+    "AW01|SENSEX"
   ],
-  "active": {},
-  "daily_count": {
-    "NIFTY 50": 1,
-    "SENSEX": 2
+  "active": {
+    "AW01|SENSEX": {
+      "trade_no": 9,
+      "sid": "AW01",
+      "mode": "CH",
+      "htag": "1D:STR",
+      "slm": "2C",
+      "setup": "[5m] CH S15+F5",
+      "ltf": "5m",
+      "index": "SENSEX",
+      "side": "SELL",
+      "opt_type": "PE",
+      "entry": 82229.7,
+      "sl": 82360.07,
+      "target": 80925.9999999999,
+      "risk": 130.3700000000099,
+      "rr": 10,
+      "lot": 20,
+      "qty": 20,
+      "theta_mult": 1.6666666666666667,
+      "entry_ts": 1798090625.4366477,
+      "entry_bar_ts": 1798090200,
+      "entry_time": "11:06",
+      "opt_sym": "SENSEX26D2482300PE",
+      "opt_tok": "825831",
+      "entry_ltp": 144.9
+    }
   },
-  "closed_count": 3,
-  "wins": 2,
-  "losses": 1,
-  "day_real_pnl": -559.0000000000011,
-  "day_formula_pnl": -1945.8125000000073,
+  "daily_count": {
+    "SENSEX": 1
+  },
+  "closed_count": 0,
+  "wins": 0,
+  "losses": 0,
+  "day_real_pnl": 0.0,
+  "day_formula_pnl": 0.0,
   "loss_alerted": false,
-  "eod_backed_up": true,
-  "total_trade_no": 8,
+  "eod_backed_up": false,
+  "total_trade_no": 9,
   "last_err": ""
 }
