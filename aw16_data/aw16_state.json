@@ -1,18 +1,14 @@
 {
-  "date": "2026-12-24",
+  "date": "2026-12-25",
   "cap": 0,
-  "done_keys": [
-    "AW01|SENSEX"
-  ],
+  "done_keys": [],
   "active": {},
-  "daily_count": {
-    "SENSEX": 1
-  },
-  "closed_count": 1,
+  "daily_count": {},
+  "closed_count": 0,
   "wins": 0,
-  "losses": 1,
-  "day_real_pnl": -483.0000000000001,
-  "day_formula_pnl": -1044.7200000000448,
+  "losses": 0,
+  "day_real_pnl": 0.0,
+  "day_formula_pnl": 0.0,
   "loss_alerted": false,
   "eod_backed_up": true,
   "total_trade_no": 9,
