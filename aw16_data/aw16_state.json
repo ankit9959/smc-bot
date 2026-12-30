@@ -4,43 +4,15 @@
   "done_keys": [
     "AW03|NIFTY 50"
   ],
-  "active": {
-    "AW03|NIFTY 50": {
-      "trade_no": 10,
-      "sid": "AW03",
-      "mode": "MSS",
-      "htag": "1H:STR",
-      "slm": "1C",
-      "setup": "[5m] MSS S12 G0.08 W6",
-      "ltf": "5m",
-      "index": "NIFTY 50",
-      "side": "BUY",
-      "opt_type": "CE",
-      "entry": 25436.7,
-      "sl": 25403.05,
-      "target": 25571.300000000007,
-      "risk": 33.650000000001455,
-      "rr": 4,
-      "lot": 65,
-      "qty": 65,
-      "theta_mult": 1.6666666666666667,
-      "entry_ts": 1798602997.4994216,
-      "entry_bar_ts": 1798602600,
-      "entry_time": "09:26",
-      "opt_sym": "NIFTY05JAN2725600CE",
-      "opt_tok": "44109",
-      "entry_ltp": 115.0,
-      "is_live": false
-    }
-  },
+  "active": {},
   "daily_count": {
     "NIFTY 50": 1
   },
-  "closed_count": 0,
+  "closed_count": 1,
   "wins": 0,
-  "losses": 0,
-  "day_real_pnl": 0.0,
-  "day_formula_pnl": 0.0,
+  "losses": 1,
+  "day_real_pnl": -1783.9999999999995,
+  "day_formula_pnl": -946.6374999999834,
   "loss_alerted": false,
   "eod_backed_up": false,
   "total_trade_no": 10,
