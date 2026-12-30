@@ -4,7 +4,8 @@
   "done_keys": [
     "AW03|NIFTY 50",
     "AW14|NIFTY 50",
-    "AW14|SENSEX"
+    "AW14|SENSEX",
+    "AW09|NIFTY 50"
   ],
   "active": {
     "AW14|NIFTY 50": {
@@ -60,10 +61,37 @@
       "opt_tok": "842863",
       "entry_ltp": 151.0,
       "is_live": false
+    },
+    "AW09|NIFTY 50": {
+      "trade_no": 13,
+      "sid": "AW09",
+      "mode": "ORB",
+      "htag": "1D:EMA",
+      "slm": "2C",
+      "setup": "[30m] ORB 15m RET B0.05",
+      "ltf": "30m",
+      "index": "NIFTY 50",
+      "side": "SELL",
+      "opt_type": "PE",
+      "entry": 25225.2,
+      "sl": 25265.56032,
+      "target": 24942.677760000002,
+      "risk": 40.36032,
+      "rr": 7,
+      "lot": 65,
+      "qty": 65,
+      "theta_mult": 10.0,
+      "entry_ts": 1798613173.516446,
+      "entry_bar_ts": 1798611300,
+      "entry_time": "12:15",
+      "opt_sym": "NIFTY05JAN2725200PE",
+      "opt_tok": "44005",
+      "entry_ltp": 122.0,
+      "is_live": false
     }
   },
   "daily_count": {
-    "NIFTY 50": 2,
+    "NIFTY 50": 3,
     "SENSEX": 1
   },
   "closed_count": 1,
@@ -73,6 +101,6 @@
   "day_formula_pnl": -946.6374999999834,
   "loss_alerted": false,
   "eod_backed_up": false,
-  "total_trade_no": 12,
+  "total_trade_no": 13,
   "last_err": ""
 }
