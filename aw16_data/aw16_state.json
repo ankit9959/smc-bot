@@ -2,11 +2,40 @@
   "date": "2026-12-30",
   "cap": 0,
   "done_keys": [
-    "AW03|NIFTY 50"
+    "AW03|NIFTY 50",
+    "AW14|NIFTY 50"
   ],
-  "active": {},
+  "active": {
+    "AW14|NIFTY 50": {
+      "trade_no": 11,
+      "sid": "AW14",
+      "mode": "ORB",
+      "htag": "1D:MOM",
+      "slm": "2C",
+      "setup": "[3m] ORB 45m RET B0.05",
+      "ltf": "3m",
+      "index": "NIFTY 50",
+      "side": "SELL",
+      "opt_type": "PE",
+      "entry": 25271.75,
+      "sl": 25299.6,
+      "target": 25104.65000000001,
+      "risk": 27.849999999998545,
+      "rr": 6,
+      "lot": 65,
+      "qty": 65,
+      "theta_mult": 1.0,
+      "entry_ts": 1798611886.920248,
+      "entry_bar_ts": 1798611660,
+      "entry_time": "11:54",
+      "opt_sym": "NIFTY05JAN2725200PE",
+      "opt_tok": "44005",
+      "entry_ltp": 100.05,
+      "is_live": false
+    }
+  },
   "daily_count": {
-    "NIFTY 50": 1
+    "NIFTY 50": 2
   },
   "closed_count": 1,
   "wins": 0,
@@ -15,6 +44,6 @@
   "day_formula_pnl": -946.6374999999834,
   "loss_alerted": false,
   "eod_backed_up": false,
-  "total_trade_no": 10,
+  "total_trade_no": 11,
   "last_err": ""
 }
