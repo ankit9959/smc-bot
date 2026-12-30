@@ -3,7 +3,8 @@
   "cap": 0,
   "done_keys": [
     "AW03|NIFTY 50",
-    "AW14|NIFTY 50"
+    "AW14|NIFTY 50",
+    "AW14|SENSEX"
   ],
   "active": {
     "AW14|NIFTY 50": {
@@ -32,10 +33,38 @@
       "opt_tok": "44005",
       "entry_ltp": 100.05,
       "is_live": false
+    },
+    "AW14|SENSEX": {
+      "trade_no": 12,
+      "sid": "AW14",
+      "mode": "ORB",
+      "htag": "1D:MOM",
+      "slm": "2C",
+      "setup": "[3m] ORB 45m RET B0.05",
+      "ltf": "3m",
+      "index": "SENSEX",
+      "side": "SELL",
+      "opt_type": "PE",
+      "entry": 82249.58,
+      "sl": 82343.72,
+      "target": 81684.74,
+      "risk": 94.13999999999942,
+      "rr": 6,
+      "lot": 20,
+      "qty": 20,
+      "theta_mult": 1.0,
+      "entry_ts": 1798611890.0099876,
+      "entry_bar_ts": 1798611660,
+      "entry_time": "11:54",
+      "opt_sym": "SENSEX26DEC82000PE",
+      "opt_tok": "842863",
+      "entry_ltp": 151.0,
+      "is_live": false
     }
   },
   "daily_count": {
-    "NIFTY 50": 2
+    "NIFTY 50": 2,
+    "SENSEX": 1
   },
   "closed_count": 1,
   "wins": 0,
@@ -44,6 +73,6 @@
   "day_formula_pnl": -946.6374999999834,
   "loss_alerted": false,
   "eod_backed_up": false,
-  "total_trade_no": 11,
+  "total_trade_no": 12,
   "last_err": ""
 }
