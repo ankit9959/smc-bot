@@ -3,7 +3,8 @@
   "cap": 0,
   "done_keys": [
     "AW04|SENSEX",
-    "AW07|SENSEX"
+    "AW07|SENSEX",
+    "AW04|NIFTY 50"
   ],
   "active": {
     "AW04|SENSEX": {
@@ -59,10 +60,38 @@
       "opt_tok": "1135304",
       "entry_ltp": 183.75,
       "is_live": false
+    },
+    "AW04|NIFTY 50": {
+      "trade_no": 16,
+      "sid": "AW04",
+      "mode": "SWP",
+      "htag": "5m:EMA",
+      "slm": "1C",
+      "setup": "[3m] SWP N5 W5G0.05 W4",
+      "ltf": "3m",
+      "index": "NIFTY 50",
+      "side": "BUY",
+      "opt_type": "CE",
+      "entry": 25190.05,
+      "sl": 25173.75,
+      "target": 25320.449999999993,
+      "risk": 16.299999999999272,
+      "rr": 8,
+      "lot": 65,
+      "qty": 65,
+      "theta_mult": 1.0,
+      "entry_ts": 1798706977.7649083,
+      "entry_bar_ts": 1798706700,
+      "entry_time": "14:19",
+      "opt_sym": "NIFTY05JAN2725300CE",
+      "opt_tok": "44014",
+      "entry_ltp": 104.95,
+      "is_live": false
     }
   },
   "daily_count": {
-    "SENSEX": 2
+    "SENSEX": 2,
+    "NIFTY 50": 1
   },
   "closed_count": 0,
   "wins": 0,
@@ -71,6 +100,6 @@
   "day_formula_pnl": 0.0,
   "loss_alerted": false,
   "eod_backed_up": false,
-  "total_trade_no": 15,
+  "total_trade_no": 16,
   "last_err": ""
 }
