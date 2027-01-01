@@ -1,24 +1,48 @@
 {
-  "date": "2026-12-31",
+  "date": "2027-01-01",
   "cap": 0,
   "done_keys": [
-    "AW04|SENSEX",
-    "AW07|SENSEX",
-    "AW04|NIFTY 50",
     "AW07|NIFTY 50"
   ],
-  "active": {},
-  "daily_count": {
-    "SENSEX": 2,
-    "NIFTY 50": 2
+  "active": {
+    "AW07|NIFTY 50": {
+      "trade_no": 18,
+      "sid": "AW07",
+      "mode": "SWP",
+      "htag": "30m:EMA",
+      "slm": "1C",
+      "setup": "[3m] SWP N5 W5G0.05 W5",
+      "ltf": "3m",
+      "index": "NIFTY 50",
+      "side": "BUY",
+      "opt_type": "CE",
+      "entry": 25240.45,
+      "sl": 25218.7,
+      "target": 25349.2,
+      "risk": 21.75,
+      "rr": 5,
+      "lot": 65,
+      "qty": 65,
+      "theta_mult": 1.0,
+      "entry_ts": 1798777309.9463785,
+      "entry_bar_ts": 1798777080,
+      "entry_time": "09:50",
+      "opt_sym": "NIFTY05JAN2725300CE",
+      "opt_tok": "44014",
+      "entry_ltp": 101.55,
+      "is_live": false
+    }
   },
-  "closed_count": 4,
-  "wins": 4,
+  "daily_count": {
+    "NIFTY 50": 1
+  },
+  "closed_count": 0,
+  "wins": 0,
   "losses": 0,
-  "day_real_pnl": 6484.249999999998,
-  "day_formula_pnl": 5425.050000000188,
+  "day_real_pnl": 0.0,
+  "day_formula_pnl": 0.0,
   "loss_alerted": false,
-  "eod_backed_up": true,
-  "total_trade_no": 17,
+  "eod_backed_up": false,
+  "total_trade_no": 18,
   "last_err": ""
 }
